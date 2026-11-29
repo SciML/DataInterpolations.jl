@@ -241,7 +241,7 @@ function quadratic_spline_params(t::AbstractVector, sc::AbstractVector)
 
     # Create knot vector
     # Don't use x[end-1] as knot to match number of degrees of freedom with data
-    k = zeros(length(t) + 3)
+    k = zeros(eltype(t), length(t) + 3)
     k[1:3] .= t[1]
     k[(end - 2):end] .= t[end]
     k[4:(end - 3)] .= t[2:(end - 2)]
@@ -328,6 +328,13 @@ function munge_data(U::AbstractMatrix, t::AbstractVector)
     TU = nonmissingtype(eltype(U))
     Tt = nonmissingtype(eltype(t))
     if TU === eltype(U) && Tt === eltype(t)
+        if !issorted(t; by = ForwardDiff.value)
+            throw(
+                ArgumentError(
+                    "The second argument (`t`), which is used for the interpolation domain, is not sorted."
+                )
+            )
+        end
         return U, t
     end
 
@@ -347,6 +354,13 @@ function munge_data(U::AbstractArray{T, N}, t) where {T, N}
     TU = nonmissingtype(eltype(U))
     Tt = nonmissingtype(eltype(t))
     if TU === eltype(U) && Tt === eltype(t)
+        if !issorted(t; by = ForwardDiff.value)
+            throw(
+                ArgumentError(
+                    "The second argument (`t`), which is used for the interpolation domain, is not sorted."
+                )
+            )
+        end
         return U, t
     end
 
