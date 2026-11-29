@@ -510,6 +510,31 @@ end
     @test A(t_eval) ≈ [3.98125, 5.25, 6.41932, 4.25, 2.01298, 2.05, 2.26875] rtol = 1.0e-4
 end
 
+@testset "Smoothed linear affine joins and endpoints" begin
+    for t in ([0.0, 1.0, 2.000008], [0.0, 1.0e-5, 2.9e-5])
+        @testset "Affine samples on $t" begin
+            A = SmoothedLinearInterpolation(t, t)
+            # The default smoothing width extends one eighth of each adjacent interval.
+            left_join = t[2] - (t[2] - t[1]) / 8
+            right_join = t[2] + (t[3] - t[2]) / 8
+            for x in (
+                    t..., prevfloat(left_join), left_join, nextfloat(left_join),
+                    prevfloat(right_join), right_join, nextfloat(right_join),
+                )
+                @test A(x) ≈ x rtol = 16eps(Float64)
+                @test DataInterpolations.derivative(A, x) ≈ 1.0 rtol = 16eps(Float64)
+            end
+        end
+    end
+
+    u = [1.0e16, 1.0]
+    t = [0.0, 1.0]
+    A = SmoothedLinearInterpolation(u, t)
+    @test A(first(t)) == first(u)
+    @test A(last(t)) == last(u)
+    @test DataInterpolations.derivative(A, last(t)) == (u[2] - u[1]) / (t[2] - t[1])
+end
+
 @testset "Quadratic Interpolation" begin
     test_interpolation_type(QuadraticInterpolation)
 

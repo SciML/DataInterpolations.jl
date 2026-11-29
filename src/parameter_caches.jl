@@ -88,12 +88,9 @@ struct SmoothedLinearParameterCache{uType, tType, λType}
     Δu::uType
     Δt::tType
     ΔΔu::uType
-    ΔΔt::tType
     u_tilde::uType
     t_tilde::tType
     slope::uType
-    # Whether ΔΔt is sufficiently close to 0
-    degenerate_ΔΔt::Vector{Bool}
     λ::λType
 end
 
@@ -116,14 +113,12 @@ function SmoothedLinearParameterCache(u::AbstractVector, t, λ, cache_parameters
     pushfirst!(Δu, last(Δu))
     push!(Δu, first(Δu))
     ΔΔu = diff(Δu)
-    ΔΔt = diff(Δt)
     u_tilde = get_spline_ends(u, Δu, λ)
     t_tilde = get_spline_ends(t, Δt, λ)
     slope = Δu ./ Δt
-    degenerate_ΔΔt = collect(isapprox.(ΔΔt, 0, atol = 1.0e-5))
 
     return SmoothedLinearParameterCache(
-        Δu, Δt, ΔΔu, ΔΔt, u_tilde, t_tilde, slope, degenerate_ΔΔt, λ
+        Δu, Δt, ΔΔu, u_tilde, t_tilde, slope, λ
     )
 end
 

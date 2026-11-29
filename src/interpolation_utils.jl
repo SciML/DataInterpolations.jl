@@ -768,18 +768,21 @@ _last(u::AbstractArray) = _u_view(u, lastindex(u, ndims(u)))
 
 # Compute the spline parametrization value s ∈ [0,1]
 function S(A::SmoothedLinearInterpolation, t, idx)
-    (; Δt, ΔΔt, degenerate_ΔΔt, t_tilde, λ) = A.p
-    Δtᵢ = Δt[idx]
-    ΔΔtᵢ = ΔΔt[idx]
-    tdiff = t - t_tilde[2 * idx - 1]
+    (; Δt, t_tilde, λ) = A.p
+    forward = Δt[idx] <= Δt[idx + 1]
+    # Start at the smaller spacing so the discriminant is a sum of nonnegative terms.
+    start, stop, tdiff = if forward
+        Δt[idx], Δt[idx + 1], t - t_tilde[2idx - 1]
+    else
+        Δt[idx + 1], Δt[idx], t_tilde[2idx] - t
+    end
     @assert tdiff >= 0
 
-    s = if degenerate_ΔΔt[idx]
-        # Degenerate case Δtᵢ₊₁ ≈ Δtᵢ
-        tdiff / (λ * Δtᵢ)
-    else
-        (-Δtᵢ + sqrt(Δtᵢ^2 + 2 * ΔΔtᵢ * tdiff / λ)) / ΔΔtᵢ
-    end
+    # Normalize by the larger spacing and rationalize the quadratic root.
+    a = start / stop
+    q = 2 * (tdiff / stop) / λ
+    distance = q / (a + sqrt(a^2 + (1 - a) * q))
+    s = forward ? distance : 1 - distance
     ε = 1.0e-5
     @assert -ε <= s <= 1 + ε "s should be in [0,1], got $s."
     return s
@@ -804,34 +807,10 @@ end
 # Compute the derivative of a spline section of SmoothedLinearInterpolation
 # as a function of t
 function U_deriv(A::SmoothedLinearInterpolation, t, idx)
+    (; Δu, Δt) = A.p
     s = S(A, t, idx)
-    s_deriv = S_deriv(A, t, idx)
-    return U_s_deriv(A, s, idx) * s_deriv
-end
-
-# Compute the derivative of the spline parametrization value s
-# with respect to t
-function S_deriv(A::SmoothedLinearInterpolation, t, idx)
-    (; Δt, ΔΔt, degenerate_ΔΔt, t_tilde, λ) = A.p
-    Δtᵢ = Δt[idx]
-    ΔΔtᵢ = ΔΔt[idx]
-    tdiff = t - t_tilde[2 * idx - 1]
-    @assert tdiff >= 0
-
-    if degenerate_ΔΔt[idx]
-        # Degenerate case Δtᵢ₊₁ ≈ Δtᵢ
-        s_deriv = 1 / (λ * Δtᵢ)
-    else
-        s_deriv = 1 / (λ * sqrt(Δtᵢ^2 + 2 * ΔΔtᵢ * tdiff / λ))
-    end
-    return s_deriv
-end
-
-# Compute the derivative of a spline section of SmoothedLinearInterpolation
-# as a function of the spline parametrization value s
-function U_s_deriv(A::AbstractInterpolation, s, idx)
-    (; Δu, ΔΔu, λ) = A.p
-    Δuᵢ = Δu[idx]
-    ΔΔuᵢ = ΔΔu[idx]
-    return λ * ΔΔuᵢ * s + λ * Δuᵢ
+    # Divide dU/ds by dT/ds. Both contain the same factor of λ.
+    du = (1 - s) * Δu[idx] + s * Δu[idx + 1]
+    dt = (1 - s) * Δt[idx] + s * Δt[idx + 1]
+    return du / dt
 end
