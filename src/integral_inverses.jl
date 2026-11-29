@@ -111,9 +111,9 @@ end
 
 function get_I(A::AbstractInterpolation)
     if isempty(A.I)
-        # Fresh from `cumulative_integral`: reuse a dynamic Vector; materialize static.
-        I = cumulative_integral(A, true)
-        I = I isa StaticArray ? collect(I) : I
+        # Build fresh prefixes in the vector that will receive the leading zero.
+        Base.require_one_based_indexing(A.u)
+        I = _generator_cumulative_integral(A)
     else
         # Existing cache must not be mutated by `pushfirst!`.
         I = collect(A.I)

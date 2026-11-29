@@ -5,7 +5,7 @@ const STATIC_CACHE_MAX_LENGTH = 16
     return similar_type(prototype, eltype(typeof(vals)), Size(N))(vals)
 end
 
-@inline function _map_cache(prototype::StaticArray{Tuple{N}, <:Any, 1}, f, ::Val{M}) where {N, M}
+@inline function _map_cache(prototype::StaticArray{Tuple{N}, <:Any, 1}, f::F, ::Val{M}) where {N, M, F}
     M > STATIC_CACHE_MAX_LENGTH && return _map_cache(prototype, f, M)
     vals = ntuple(f, Val(M))
     isconcretetype(eltype(typeof(vals))) || return _map_cache(prototype, f, M)
@@ -16,9 +16,9 @@ function _map_cache(_, f, n::Integer)
     return map(f, 1:n)
 end
 
-_map_segments(t::StaticArray{Tuple{N}, <:Any, 1}, f) where {N} = _map_cache(t, f, Val(N - 1))
+@inline _map_segments(t::StaticArray{Tuple{N}, <:Any, 1}, f::F) where {N, F} = _map_cache(t, f, Val(N - 1))
 _map_segments(t, f) = _map_cache(t, f, length(t) - 1)
-_map_knots(t::StaticArray{Tuple{N}, <:Any, 1}, f) where {N} = _map_cache(t, f, Val(N))
+@inline _map_knots(t::StaticArray{Tuple{N}, <:Any, 1}, f::F) where {N, F} = _map_cache(t, f, Val(N))
 _map_knots(t, f) = map(f, eachindex(t))
 
 function _empty_cache(prototype::StaticArray, ::Type{T}) where {T}

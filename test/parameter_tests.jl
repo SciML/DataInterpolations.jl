@@ -118,6 +118,17 @@ end
     end
 end
 
+@testset "SMatrix data in QuadraticSpline" begin
+    t = SA[0.0, 1.0, 2.0, 3.0]
+    u = SA[3.0 5.0 7.0 9.0; 1.0 4.0 7.0 10.0]
+    # The two rows sample 3 + 2t and 1 + 3t on unit-width intervals.
+    for cp in (false, true)
+        A = QuadraticSpline(u, t; cache_parameters = cp)
+        @test A(1.5) ≈ SA[6.0, 5.5]
+        @test DataInterpolations.integral(A, 0.5, 2.5) ≈ SA[12.0, 11.0]
+    end
+end
+
 @testset "Cached per-knot smoothing limits" begin
     u = [0.0, 2.0, 4.0, 6.0]
     t = [0.0, 1.0, 2.0, 3.0]

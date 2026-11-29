@@ -79,6 +79,7 @@ Base.@constprop :aggressive function LinearInterpolation(
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -172,6 +173,7 @@ Base.@constprop :aggressive function QuadraticInterpolation(
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -180,7 +182,7 @@ Base.@constprop :aggressive function QuadraticInterpolation(
     check_no_duplicate_t(QuadraticInterpolation, t)
     check_min_length(QuadraticInterpolation, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
-    p = QuadraticParameterCache(u, t, cache_parameters, mode)
+    p = @inline QuadraticParameterCache(u, t, cache_parameters, mode)
     A = QuadraticInterpolation(
         u, t, nothing, p, mode, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -193,7 +195,8 @@ Base.@constprop :aggressive function QuadraticInterpolation(
 end
 
 Base.@constprop :aggressive function QuadraticInterpolation(u, t; kwargs...)
-    return QuadraticInterpolation(u, t, :Forward; kwargs...)
+    @inline
+    return @inline QuadraticInterpolation(u, t, :Forward; kwargs...)
 end
 
 """
@@ -629,6 +632,7 @@ Base.@constprop :aggressive function ConstantInterpolation(
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -722,6 +726,7 @@ Base.@constprop :aggressive function SmoothedConstantInterpolation(
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -729,7 +734,7 @@ Base.@constprop :aggressive function SmoothedConstantInterpolation(
     u, t = munge_data(u, t)
     check_min_length(SmoothedConstantInterpolation, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
-    p = SmoothedConstantParameterCache(
+    p = @inline SmoothedConstantParameterCache(
         u, t, cache_parameters, d_max, extrapolation_left, extrapolation_right
     )
     A = SmoothedConstantInterpolation(

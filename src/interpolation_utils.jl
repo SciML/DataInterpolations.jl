@@ -432,7 +432,7 @@ end
 
 cumulative_integral(::AbstractInterpolation, ::Val) = nothing
 
-function _cumulative_integral(A, ::Val{CacheParameters}) where {CacheParameters}
+@inline function _cumulative_integral(A, ::Val{CacheParameters}) where {CacheParameters}
     Base.require_one_based_indexing(A.u)
     if CacheParameters
         return _filled_cumulative_integral(A.t, A)
@@ -472,7 +472,7 @@ function _generator_cumulative_integral(A)
     )
 end
 
-function cumulative_integral(A::AbstractInterpolation{<:Number}, cache_parameters::Val)
+@inline function cumulative_integral(A::AbstractInterpolation{<:Number}, cache_parameters::Val)
     return _cumulative_integral(A, cache_parameters)
 end
 
