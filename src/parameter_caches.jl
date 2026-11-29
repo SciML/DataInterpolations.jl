@@ -7,7 +7,9 @@ end
 
 @inline function _map_cache(prototype::StaticArray{Tuple{N}, <:Any, 1}, f, ::Val{M}) where {N, M}
     M > STATIC_CACHE_MAX_LENGTH && return _map_cache(prototype, f, M)
-    return _static_cache(prototype, ntuple(f, Val(M)))
+    vals = ntuple(f, Val(M))
+    isconcretetype(eltype(typeof(vals))) || return _map_cache(prototype, f, M)
+    return _static_cache(prototype, vals)
 end
 
 function _map_cache(::AbstractArray, f, n::Integer)
@@ -27,15 +29,17 @@ function _empty_cache(::AbstractArray, ::Type{T}) where {T}
     return T[]
 end
 
-function _promote_coefficients(coefficients::AbstractVector{T}) where {T}
-    isconcretetype(T) && return coefficients
-    P = mapreduce(typeof, promote_type, coefficients; init = Union{})
-    return isconcretetype(P) ? map(c -> convert(P, c), coefficients) : coefficients
+_unzip_parameters(parameters, ::Val) = _unzip_vector_parameters(parameters)
+
+function _unzip_parameters(parameters::AbstractVector{Tuple{T, Vararg{T, N}}}, count::Val) where {T, N}
+    isconcretetype(T) || return _unzip_vector_parameters(parameters)
+    return ntuple(j -> map(p -> p[j], parameters), count)
 end
 
-function _unzip_parameters(parameters, ::Val{K}) where {K}
-    # Widen across intervals without mixing the types or units of different coefficients.
-    return ntuple(j -> _promote_coefficients(map(p -> p[j], parameters)), Val(K))
+function _unzip_vector_parameters(parameters)
+    # Use the vector builder's conversions across fields and intervals.
+    parameters = parameters isa StaticArray ? collect(parameters) : parameters
+    return Tuple(collect.(eachrow(stack(collect.(parameters)))))
 end
 
 struct LinearParameterCache{pType}
@@ -94,10 +98,7 @@ Base.@constprop :aggressive function SmoothedConstantParameterCache(
         d, c = _unzip_parameters(parameters, Val(2))
         SmoothedConstantParameterCache(d, c)
     else
-        d, c = smoothed_constant_interpolation_parameters(
-            u, t, d_max, 1, extrapolation_left, extrapolation_right
-        )
-        SmoothedConstantParameterCache(_empty_cache(t, typeof(d)), _empty_cache(t, typeof(c)))
+        SmoothedConstantParameterCache(_empty_cache(t, eltype(t)), _empty_cache(t, eltype(u)))
     end
 end
 
@@ -140,8 +141,8 @@ Base.@constprop :aggressive function QuadraticParameterCache(u, t, cache_paramet
         α, β = _unzip_parameters(parameters, Val(2))
         QuadraticParameterCache(α, β)
     else
-        α, β = quadratic_interpolation_parameters(u, t, 1, mode)
-        QuadraticParameterCache(_empty_cache(t, typeof(α)), _empty_cache(t, typeof(β)))
+        α, _ = quadratic_interpolation_parameters(u, t, 1, mode)
+        QuadraticParameterCache(_empty_cache(t, typeof(α)), _empty_cache(t, typeof(α)))
     end
 end
 
@@ -242,10 +243,10 @@ Base.@constprop :aggressive function CubicSplineParameterCache(u, h, z, cache_pa
         c₁, c₂ = _unzip_parameters(parameters, Val(2))
         CubicSplineParameterCache(c₁, c₂)
     else
-        c₁, c₂ = cubic_spline_parameters(u, h, z, 1)
+        c₁, _ = cubic_spline_parameters(u, h, z, 1)
         proto = u isa AbstractVector ? u : h
         CubicSplineParameterCache(
-            _empty_cache(proto, typeof(c₁)), _empty_cache(proto, typeof(c₂))
+            _empty_cache(proto, typeof(c₁)), _empty_cache(proto, typeof(c₁))
         )
     end
 end
@@ -275,9 +276,9 @@ Base.@constprop :aggressive function CubicHermiteParameterCache(du, u, t, cache_
         c₁, c₂ = _unzip_parameters(parameters, Val(2))
         CubicHermiteParameterCache(c₁, c₂)
     else
-        c₁, c₂ = cubic_hermite_spline_parameters(du, u, t, 1)
+        c₁, _ = cubic_hermite_spline_parameters(du, u, t, 1)
         CubicHermiteParameterCache(
-            _empty_cache(t, typeof(c₁)), _empty_cache(t, typeof(c₂))
+            _empty_cache(t, typeof(c₁)), _empty_cache(t, typeof(c₁))
         )
     end
 end
@@ -307,11 +308,11 @@ Base.@constprop :aggressive function QuinticHermiteParameterCache(ddu, du, u, t,
         c₁, c₂, c₃ = _unzip_parameters(parameters, Val(3))
         QuinticHermiteParameterCache(c₁, c₂, c₃)
     else
-        c₁, c₂, c₃ = quintic_hermite_spline_parameters(ddu, du, u, t, 1)
+        c₁, _, _ = quintic_hermite_spline_parameters(ddu, du, u, t, 1)
         QuinticHermiteParameterCache(
             _empty_cache(t, typeof(c₁)),
-            _empty_cache(t, typeof(c₂)),
-            _empty_cache(t, typeof(c₃)),
+            _empty_cache(t, typeof(c₁)),
+            _empty_cache(t, typeof(c₁)),
         )
     end
 end

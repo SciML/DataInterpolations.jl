@@ -434,6 +434,9 @@ cumulative_integral(::AbstractInterpolation, ::Val) = nothing
 
 function _cumulative_integral(A, ::Val{CacheParameters}) where {CacheParameters}
     Base.require_one_based_indexing(A.u)
+    if CacheParameters
+        return _filled_cumulative_integral(A.t, A)
+    end
     # Fewer than two knots ⇒ no intervals. Keep the empty-generator form so the
     # element type matches `_integral` (e.g. Int knots still yield Float64), which
     # avoids widening constructor inference to a Union with `eltype(u)`-based empties.
@@ -442,19 +445,17 @@ function _cumulative_integral(A, ::Val{CacheParameters}) where {CacheParameters}
             _integral(A, idx, t1, t2) for (idx, t1, t2) in zip(1:0, A.t, A.t)
         )
     end
-    if CacheParameters
-        return _filled_cumulative_integral(A.t, A)
-    end
     sample = _integral(A, 1, A.t[1], A.t[2])
     return _empty_cache(A.t, typeof(sample))
 end
 
 @inline function _filled_cumulative_integral(t::StaticArray{Tuple{N}, <:Any, 1}, A) where {N}
-    N - 1 > STATIC_CACHE_MAX_LENGTH && return _generator_cumulative_integral(A)
+    (N < 2 || N - 1 > STATIC_CACHE_MAX_LENGTH) && return _generator_cumulative_integral(A)
     segments = ntuple(i -> _integral(A, i, t[i], t[i + 1]), Val(N - 1))
-    # Tuples retain the type of each prefix when later terms widen the sum.
-    # A static array scan promotes every prefix to one type, which can lose precision.
-    return _static_cache(t, cumsum(segments))
+    isconcretetype(eltype(typeof(segments))) || return _generator_cumulative_integral(A)
+    prefixes = cumsum(segments)
+    isconcretetype(eltype(typeof(prefixes))) || return _generator_cumulative_integral(A)
+    return _static_cache(t, prefixes)
 end
 
 _filled_cumulative_integral(::AbstractArray, A) = _generator_cumulative_integral(A)

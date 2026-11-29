@@ -142,6 +142,16 @@ end
     end
 end
 
+@testset "Finite mixed smoothed constant coefficients" begin
+    u = Real[0 // 1, 200000 // 1, 0 // 1, Float16(0), Float16(0)]
+    t = collect(0.0:4.0)
+    for knots in (t, SVector{5}(t)), cp in (false, true)
+        A = SmoothedConstantInterpolation(u, knots; d_max = 0.25, cache_parameters = cp)
+        @test A(0.875) == 25000.0
+        @test DataInterpolations.integral(A, 0.75, 0.875) ≈ 3125 / 3
+    end
+end
+
 @testset "Mixed-precision quadratic coefficients across intervals" begin
     u = Real[Float16(0), Float16(1), Float16(4), 9.0]
     for knots in (Float16[0, 1, 2, 3], SA[Float16(0), Float16(1), Float16(2), Float16(3)])
