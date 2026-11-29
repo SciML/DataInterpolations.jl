@@ -672,6 +672,20 @@ function du_monotonic_makima(u::AbstractVector{<:AbstractVector}, t)
 end
 
 function integrate_cubic_polynomial(t1, t2, offset, a, b, c, d)
+    if (t1 isa FixedWidthInteger && t2 isa FixedWidthInteger) ||
+            (offset isa FixedWidthInteger && (t1 isa FixedWidthInteger || t2 isa FixedWidthInteger))
+        return _integrate_cubic_integer_offsets(t1, t2, offset, a, b, c, d)
+    end
+
+    t1_rel = t1 - offset
+    t2_rel = t2 - offset
+    t_sum = t1_rel + t2_rel
+    t_sq_sum = t1_rel^2 + t2_rel^2
+    Δt = t2 - t1
+    return Δt * (a + t_sum * (b / 2 + d * t_sq_sum / 4) + c * (t_sq_sum + t1_rel * t2_rel) / 3)
+end
+
+function _integrate_cubic_integer_offsets(t1, t2, offset, a, b, c, d)
     x = _widened_difference(t1, offset)
     y = _widened_difference(t2, offset)
     Δt = _widened_difference(t2, t1)
@@ -786,10 +800,6 @@ _u_view(u::AbstractVector, idx) = u[idx]
 _u_view(u::AbstractArray, idx) = selectdim(u, ndims(u), idx)
 
 _widened_difference(x, y) = x - y
-
-const FixedWidthInteger = Union{
-    Bool, Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128,
-}
 
 _signed_widen(x) = signed(widen(x))
 _signed_widen(x::Bool) = Int(x)

@@ -68,3 +68,16 @@ umat = rand(rng, 5, 200)
 lin_vv = LinearInterpolation(umat, t)
 SUITE["vector_valued"]["construct"] = @benchmarkable LinearInterpolation($umat, $t)
 SUITE["vector_valued"]["eval"] = @benchmarkable $lin_vv(5.4321)
+
+integral_knots = Float64.(0:11)
+integral_values = [sin(0.2 * i + 0.1 * t) for i in 1:8, t in integral_knots]
+integral_slopes = [0.1 * cos(0.2 * i + 0.1 * t) for i in 1:8, t in integral_knots]
+SUITE["vector_valued"]["integral"] = BenchmarkGroup()
+for A in (
+        AkimaInterpolation(integral_values, integral_knots),
+        CubicHermiteSpline(integral_slopes, integral_values, integral_knots),
+        CubicSpline(integral_values, integral_knots),
+    )
+    SUITE["vector_valued"]["integral"][string(nameof(typeof(A)))] =
+        @benchmarkable DataInterpolations.integral($A, 0.25, 10.75)
+end

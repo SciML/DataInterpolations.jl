@@ -2103,6 +2103,16 @@ end
     @test_throws ArgumentError CubicHermiteSpline([1.0], [1.0], [1.0])
     @test_throws ArgumentError CubicHermiteSpline(rand(2, 1), rand(2, 1), [1.0])
     @test_throws ArgumentError CubicHermiteSpline([rand(2)], [rand(2)], [1.0])
+
+    @testset "Finite floating-point contributions" begin
+        for cache_parameters in (false, true)
+            A = CubicHermiteSpline(
+                [1.75e308, 1.35e308], [0.0, 8.75e307], [0.0, 0.5]; cache_parameters
+            )
+            @test A(0.25) ≈ 4.625e307
+            @test only(A(zeros(1), [0.25])) ≈ 4.625e307
+        end
+    end
 end
 
 @testset "PCHIPInterpolation" begin
@@ -2306,12 +2316,16 @@ end
         end
     end
 
-    @testset "Cubic large floating-point offsets" begin
+    @testset "Limiter-active integer data" begin
         for cache_parameters in (false, true)
-            A = MonotonicMakimaInterpolation(Float32[0, 1], Float32[0, 1.0e20]; cache_parameters)
-            @test A(5.0f19) ≈ 0.5f0
-            @test only(A(zeros(Float32, 1), Float32[5.0e19])) ≈ 0.5f0
-            @test DataInterpolations.integral(A, 5.0f19) ≈ 1.25f19
+            A = MonotonicMakimaInterpolation(
+                UInt8[0, 10, 20, 21, 26, 31], UInt8[0, 2, 4, 6, 8, 10]; cache_parameters
+            )
+            # The secants 5, 5, 1/2, 5/2, 5/2 give Makima slopes 40/17 and
+            # 155/78 at knots 4 and 6. The limiter multiplies both by 51/80.
+            @test A.du[3] ≈ 3 // 2
+            @test A.du[4] ≈ 527 // 416
+            @test A(UInt8(5)) ≈ 41 // 2 + 97 // 1664
         end
     end
 

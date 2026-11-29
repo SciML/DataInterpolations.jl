@@ -1361,16 +1361,21 @@ function _interpolate(
         A::CubicHermiteSpline{<:AbstractArray}, t::Number, iguess
     )
     idx = get_idx(A, t, iguess)
+    Δt₀ = _widened_difference(t, A.t[idx])
+    Δt₁ = _widened_difference(t, A.t[idx + 1])
+    out = _u_view(A.u, idx) + Δt₀ * _u_view(A.du, idx)
     c₁, c₂ = get_parameters(A, idx)
-    return _cubic_hermite_segment_eval(
-        t, A.t[idx], A.t[idx + 1], _u_view(A.u, idx), _u_view(A.du, idx), c₁, c₂
-    )
+    out += _hermite_square_product(Δt₀, c₁ + Δt₁ * c₂, x -> x^2)
+    return out
 end
+
+@inline _hermite_square_product(dt, c, square) = square(dt) * c
+@inline _hermite_square_product(dt::FixedWidthInteger, c, square) = dt * (dt * c)
 
 @inline function _cubic_hermite_segment_eval(ttt, ti, tip1, ui, dui, c1, c2)
     dt0 = _widened_difference(ttt, ti)
     dt1 = _widened_difference(ttt, tip1)
-    return ui + dt0 * (dui + dt0 * (c1 + dt1 * c2))
+    return ui + dt0 * dui + _hermite_square_product(dt0, c1 + dt1 * c2, x -> x * x)
 end
 
 function (A::CubicHermiteSpline{<:AbstractVector{<:Number}})(
