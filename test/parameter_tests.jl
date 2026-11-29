@@ -118,6 +118,26 @@ end
     end
 end
 
+@testset "Static cache inference" begin
+    build(method, u, t) = (method(u, t), method(u, t; cache_parameters = true))
+    evaluate(method, u, t, x) = map(A -> A(x), build(method, u, t))
+
+    @testset "LinearInterpolation" begin
+        u = SA[1.0, 2.0, 4.0]
+        t = SA[0.0, 1.0, 2.0]
+        @test map(A -> length(A.p.slope), @inferred(build(LinearInterpolation, u, t))) == (0, 2)
+        @test (@inferred evaluate(LinearInterpolation, u, t, 0.5)) === (1.5, 1.5)
+        @test (@inferred evaluate(LinearInterpolation, u, t, 1.5)) === (3.0, 3.0)
+    end
+
+    @testset "QuadraticInterpolation" begin
+        u = SA[1.0, 2.0, 5.0, 10.0]
+        t = SA[0.0, 1.0, 2.0, 3.0]
+        @test map(A -> length(A.p.α), @inferred(build(QuadraticInterpolation, u, t))) == (0, 3)
+        @test (@inferred evaluate(QuadraticInterpolation, u, t, 1.5)) === (3.25, 3.25)
+    end
+end
+
 # Analytic samples of 1 + t (value 1.5 and integral 1.5 on [0, 1]).
 @testset "Unitful coefficient caches (default caching)" begin
     t = [0.0, 1.0, 2.0]u"s"

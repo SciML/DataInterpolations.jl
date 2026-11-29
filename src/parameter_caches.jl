@@ -28,7 +28,7 @@ struct LinearParameterCache{pType}
     slope::pType
 end
 
-function LinearParameterCache(u, t, cache_parameters)
+Base.@constprop :aggressive function LinearParameterCache(u, t, cache_parameters)
     return if cache_parameters
         slope = _map_segments(t, i -> linear_interpolation_parameters(u, t, i))
         LinearParameterCache(slope)
@@ -67,7 +67,7 @@ struct SmoothedConstantParameterCache{dType, cType}
     c::cType
 end
 
-function SmoothedConstantParameterCache(
+Base.@constprop :aggressive function SmoothedConstantParameterCache(
         u, t, cache_parameters, d_max, extrapolation_left, extrapolation_right
     )
     return if cache_parameters
@@ -118,7 +118,7 @@ struct QuadraticParameterCache{αType, βType}
     β::βType
 end
 
-function QuadraticParameterCache(u, t, cache_parameters, mode)
+Base.@constprop :aggressive function QuadraticParameterCache(u, t, cache_parameters, mode)
     return if cache_parameters
         parameters = _map_segments(
             t, i -> quadratic_interpolation_parameters(u, t, i, mode)
@@ -167,7 +167,7 @@ struct QuadraticSplineParameterCache{αType, βType}
     β::βType
 end
 
-function QuadraticSplineParameterCache(u, t, k, c, cache_parameters)
+Base.@constprop :aggressive function QuadraticSplineParameterCache(u, t, k, c, cache_parameters)
     return if cache_parameters
         parameters = _map_segments(
             t, i -> quadratic_spline_parameters(u, t, k, c, i)
@@ -218,7 +218,7 @@ struct CubicSplineParameterCache{c1Type, c2Type}
     c₂::c2Type
 end
 
-function CubicSplineParameterCache(u, h, z, cache_parameters)
+Base.@constprop :aggressive function CubicSplineParameterCache(u, h, z, cache_parameters)
     return if cache_parameters
         parameters = if u isa AbstractVector
             _map_segments(u, i -> cubic_spline_parameters(u, h, z, i))
@@ -253,7 +253,7 @@ struct CubicHermiteParameterCache{c1Type, c2Type}
     c₂::c2Type
 end
 
-function CubicHermiteParameterCache(du, u, t, cache_parameters)
+Base.@constprop :aggressive function CubicHermiteParameterCache(du, u, t, cache_parameters)
     return if cache_parameters
         parameters = _map_segments(
             t, i -> cubic_hermite_spline_parameters(du, u, t, i)
@@ -285,7 +285,7 @@ struct QuinticHermiteParameterCache{c1Type, c2Type, c3Type}
     c₃::c3Type
 end
 
-function QuinticHermiteParameterCache(ddu, du, u, t, cache_parameters)
+Base.@constprop :aggressive function QuinticHermiteParameterCache(ddu, du, u, t, cache_parameters)
     return if cache_parameters
         parameters = _map_segments(
             t, i -> quintic_hermite_spline_parameters(ddu, du, u, t, i)

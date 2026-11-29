@@ -414,7 +414,7 @@ end
 
 cumulative_integral(::AbstractInterpolation, ::Bool) = nothing
 
-function _cumulative_integral(A, cache_parameters::Bool)
+Base.@constprop :aggressive function _cumulative_integral(A, cache_parameters::Bool)
     Base.require_one_based_indexing(A.u)
     # Fewer than two knots ⇒ no intervals. Keep the empty-generator form so the
     # element type matches `_integral` (e.g. Int knots still yield Float64), which

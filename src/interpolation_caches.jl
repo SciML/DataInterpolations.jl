@@ -71,7 +71,8 @@ struct LinearInterpolation{
     end
 end
 
-function LinearInterpolation(
+# A fixed cache_parameters setting determines the lengths and types of static caches.
+Base.@constprop :aggressive function LinearInterpolation(
         u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -164,7 +165,7 @@ struct QuadraticInterpolation{uType, tType, IType, pCacheType, T, propsType} <:
     end
 end
 
-function QuadraticInterpolation(
+Base.@constprop :aggressive function QuadraticInterpolation(
         u, t, mode; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -191,7 +192,7 @@ function QuadraticInterpolation(
     )
 end
 
-function QuadraticInterpolation(u, t; kwargs...)
+Base.@constprop :aggressive function QuadraticInterpolation(u, t; kwargs...)
     return QuadraticInterpolation(u, t, :Forward; kwargs...)
 end
 
@@ -420,7 +421,7 @@ function _akima_init!(
     return nothing
 end
 
-function AkimaInterpolation(
+Base.@constprop :aggressive function AkimaInterpolation(
         u::AbstractVector{<:Number}, t; modified::Bool = false,
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
@@ -458,7 +459,7 @@ end
 # `_akima_init!` kernel on a length-`n` scalar slice per leading index (row of a Matrix,
 # component of a Vector{Vector}, ...). Akima's weights are defined per-dimension, so this
 # is not simply a broadcast of the scalar formula, unlike e.g. QuadraticInterpolation.
-function AkimaInterpolation(
+Base.@constprop :aggressive function AkimaInterpolation(
         u::AbstractArray{T, N}, t; modified::Bool = false,
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
@@ -501,7 +502,7 @@ function AkimaInterpolation(
     )
 end
 
-function AkimaInterpolation(
+Base.@constprop :aggressive function AkimaInterpolation(
         u::AbstractVector{<:AbstractVector{T}}, t; modified::Bool = false,
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
@@ -613,7 +614,7 @@ struct ConstantInterpolation{uType, tType, IType, T, propsType} <:
     end
 end
 
-function ConstantInterpolation(
+Base.@constprop :aggressive function ConstantInterpolation(
         u, t; dir = :left, extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -706,7 +707,7 @@ struct SmoothedConstantInterpolation{
     end
 end
 
-function SmoothedConstantInterpolation(
+Base.@constprop :aggressive function SmoothedConstantInterpolation(
         u, t; d_max = Inf, extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -812,7 +813,7 @@ struct QuadraticSpline{
     end
 end
 
-function QuadraticSpline(
+Base.@constprop :aggressive function QuadraticSpline(
         u::AbstractVector{<:Number}, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -846,7 +847,7 @@ function QuadraticSpline(
     )
 end
 
-function QuadraticSpline(
+Base.@constprop :aggressive function QuadraticSpline(
         u::AbstractVector, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -888,7 +889,7 @@ function QuadraticSpline(
     )
 end
 
-function QuadraticSpline(
+Base.@constprop :aggressive function QuadraticSpline(
         u::AbstractArray{T, N}, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -997,7 +998,7 @@ struct CubicSpline{uType, tType, IType, pCacheType, hType, zType, T, propsType} 
     end
 end
 
-function CubicSpline(
+Base.@constprop :aggressive function CubicSpline(
         u::AbstractVector{<:Number},
         t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
@@ -1044,7 +1045,7 @@ function CubicSpline(
     )
 end
 
-function CubicSpline(
+Base.@constprop :aggressive function CubicSpline(
         u::AbstractArray{T, N},
         t;
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
@@ -1095,7 +1096,7 @@ function CubicSpline(
     )
 end
 
-function CubicSpline(
+Base.@constprop :aggressive function CubicSpline(
         u::AbstractVector, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -1749,7 +1750,7 @@ struct CubicHermiteSpline{
     end
 end
 
-function CubicHermiteSpline(
+Base.@constprop :aggressive function CubicHermiteSpline(
         du, u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -1896,7 +1897,7 @@ struct QuinticHermiteSpline{
     end
 end
 
-function QuinticHermiteSpline(
+Base.@constprop :aggressive function QuinticHermiteSpline(
         ddu, du, u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
