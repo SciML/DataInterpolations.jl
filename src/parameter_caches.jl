@@ -12,20 +12,20 @@ end
     return _static_cache(prototype, vals)
 end
 
-function _map_cache(::AbstractArray, f, n::Integer)
+function _map_cache(_, f, n::Integer)
     return map(f, 1:n)
 end
 
 _map_segments(t::StaticArray{Tuple{N}, <:Any, 1}, f) where {N} = _map_cache(t, f, Val(N - 1))
-_map_segments(t::AbstractArray, f) = _map_cache(t, f, length(t) - 1)
+_map_segments(t, f) = _map_cache(t, f, length(t) - 1)
 _map_knots(t::StaticArray{Tuple{N}, <:Any, 1}, f) where {N} = _map_cache(t, f, Val(N))
-_map_knots(t::AbstractArray, f) = _map_cache(t, f, length(t))
+_map_knots(t, f) = map(f, eachindex(t))
 
 function _empty_cache(prototype::StaticArray, ::Type{T}) where {T}
     return similar_type(prototype, T, Size(0))()
 end
 
-function _empty_cache(::AbstractArray, ::Type{T}) where {T}
+function _empty_cache(_, ::Type{T}) where {T}
     return T[]
 end
 
@@ -39,6 +39,10 @@ end
 function _unzip_vector_parameters(parameters)
     # Use the vector builder's conversions across fields and intervals.
     parameters = parameters isa StaticArray ? collect(parameters) : parameters
+    return _stack_parameters(parameters)
+end
+
+function _stack_parameters(parameters)
     return Tuple(collect.(eachrow(stack(collect.(parameters)))))
 end
 
@@ -89,13 +93,23 @@ Base.@constprop :aggressive function SmoothedConstantParameterCache(
         u, t, cache_parameters, d_max, extrapolation_left, extrapolation_right
     )
     return if cache_parameters
-        parameters = _map_knots(
-            t,
-            i -> smoothed_constant_interpolation_parameters(
-                u, t, d_max, i, extrapolation_left, extrapolation_right
-            ),
-        )
-        d, c = _unzip_parameters(parameters, Val(2))
+        d, c = if d_max isa Number &&
+                extrapolation_left isa ExtrapolationType.T &&
+                extrapolation_right isa ExtrapolationType.T
+            parameters = _map_knots(
+                t,
+                i -> smoothed_constant_interpolation_parameters(
+                    u, t, d_max, i, extrapolation_left, extrapolation_right
+                ),
+            )
+            _unzip_parameters(parameters, Val(2))
+        else
+            # Preserve broadcasting of per-knot limits and flags.
+            parameters = smoothed_constant_interpolation_parameters.(
+                Ref(u), Ref(t), d_max, eachindex(t), extrapolation_left, extrapolation_right
+            )
+            _stack_parameters(parameters)
+        end
         SmoothedConstantParameterCache(d, c)
     else
         SmoothedConstantParameterCache(_empty_cache(t, eltype(t)), _empty_cache(t, eltype(u)))
@@ -135,10 +149,17 @@ end
 
 Base.@constprop :aggressive function QuadraticParameterCache(u, t, cache_parameters, mode)
     return if cache_parameters
-        parameters = _map_segments(
-            t, i -> quadratic_interpolation_parameters(u, t, i, mode)
-        )
-        α, β = _unzip_parameters(parameters, Val(2))
+        α, β = if mode isa Symbol
+            parameters = _map_segments(
+                t, i -> quadratic_interpolation_parameters(u, t, i, mode)
+            )
+            _unzip_parameters(parameters, Val(2))
+        else
+            parameters = quadratic_interpolation_parameters.(
+                Ref(u), Ref(t), 1:(length(t) - 1), mode
+            )
+            _stack_parameters(parameters)
+        end
         QuadraticParameterCache(α, β)
     else
         α, _ = quadratic_interpolation_parameters(u, t, 1, mode)

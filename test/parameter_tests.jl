@@ -118,6 +118,38 @@ end
     end
 end
 
+@testset "Cached per-knot smoothing limits" begin
+    u = [0.0, 2.0, 4.0, 6.0]
+    t = [0.0, 1.0, 2.0, 3.0]
+    limits = [0.25, 0.1, 0.2, 0.25]
+    for knots in (t, SVector{4}(t)), d_max in (limits, Tuple(limits), SVector{4}(limits))
+        @testset "$(typeof(knots)), $(typeof(d_max))" begin
+            A = SmoothedConstantInterpolation(u, knots; d_max, cache_parameters = true)
+            # The transition rises from 0 to 1 over the left half of the window.
+            # At 0.95 it has covered half of [0.9, 1.0], so its value is (1/2)^2.
+            @test A(0.95) ≈ 1 / 4
+            # Integrate ((x - 0.9) / 0.1)^2 from 0.9 to 0.95.
+            @test DataInterpolations.integral(A, 0.9, 0.95) ≈ 1 / 240
+        end
+    end
+end
+
+@testset "Cache builder broadcast controls" begin
+    u = [1.0, 7.0, 2.0, 4.0, 1.0]
+    t = (0.0, 1.0, 2.0, 3.0, 4.0)
+    modes = fill(:Backward, 4)
+    for mode in (modes, Tuple(modes), SVector{4}(modes))
+        p = DataInterpolations.QuadraticParameterCache(u, t, true, mode)
+        @test p.α == [-5.5, -5.5, 3.5, -2.5]
+    end
+
+    flags = fill(ExtrapolationType.Constant, 4)
+    p = DataInterpolations.SmoothedConstantParameterCache(
+        [0.0, 2.0, 4.0, 6.0], (0.0, 1.0, 2.0, 3.0), true, 0.25, Tuple(flags), SVector{4}(flags)
+    )
+    @test p.c == [0.0, 1.0, 1.0, 1.0]
+end
+
 @testset "Mixed-type static integral prefixes" begin
     t = SA[0, 1, 2, 3]
     large = Int64(1) << 53
