@@ -511,7 +511,7 @@ function get_parameters(A::CubicSpline, idx)
     end
 end
 
-function get_parameters(A::CubicHermiteSpline, idx)
+@inline function get_parameters(A::CubicHermiteSpline, idx)
     return if A.cache_parameters
         A.p.c₁[idx], A.p.c₂[idx]
     else
@@ -672,12 +672,15 @@ function du_monotonic_makima(u::AbstractVector{<:AbstractVector}, t)
 end
 
 function integrate_cubic_polynomial(t1, t2, offset, a, b, c, d)
-    t1_rel = t1 - offset
-    t2_rel = t2 - offset
-    t_sum = t1_rel + t2_rel
-    t_sq_sum = t1_rel^2 + t2_rel^2
-    Δt = t2 - t1
-    return Δt * (a + t_sum * (b / 2 + d * t_sq_sum / 4) + c * (t_sq_sum + t1_rel * t2_rel) / 3)
+    x = _widened_difference(t1, offset)
+    y = _widened_difference(t2, offset)
+    Δt = _widened_difference(t2, t1)
+    # Multiply by a coefficient before multiplying offsets together.
+    cx = x * c
+    quadratic = x * cx + y * (cx + y * c)
+    cubic = x * (x * d) + y * (y * d)
+    linear_and_cubic = b / 2 + cubic / 4
+    return Δt * (a + x * linear_and_cubic + y * linear_and_cubic + quadratic / 3)
 end
 
 function integrate_quintic_polynomial(t1, t2, offset, a, b, c, d, e, f)
@@ -704,16 +707,16 @@ function munge_extrapolation(extrapolation, extrapolation_left, extrapolation_ri
 end
 
 function transformation_periodic(A, t)
-    Δt = last(A.t) - first(A.t)
-    n, t_ = fldmod(t - first(A.t), Δt)
+    Δt = _extrapolation_difference(A, last(A.t), first(A.t))
+    n, t_ = fldmod(_extrapolation_difference(A, t, first(A.t)), Δt)
     t_ += first(A.t)
     (n > 0) && (n -= 1)
     return t_, n
 end
 
 function transformation_reflective(A, t)
-    Δt = last(A.t) - first(A.t)
-    n, t_ = fldmod(t - first(A.t), Δt)
+    Δt = _extrapolation_difference(A, last(A.t), first(A.t))
+    n, t_ = fldmod(_extrapolation_difference(A, t, first(A.t)), Δt)
     t_ = isodd(n) ? last(A.t) - t_ : first(A.t) + t_
     (n > 0) && (n -= 1)
     return t_, n
@@ -784,17 +787,34 @@ _u_view(u::AbstractArray, idx) = selectdim(u, ndims(u), idx)
 
 _widened_difference(x, y) = x - y
 
-function _widened_difference(x::T, y::T) where {
-        T <: Union{
-            Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128,
-        },
-    }
-    # Widen first so both the operands and their signed difference are representable.
-    return signed(widen(x)) - signed(widen(y))
+const FixedWidthInteger = Union{
+    Bool, Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128,
+}
+
+_signed_widen(x) = signed(widen(x))
+_signed_widen(x::Bool) = Int(x)
+
+function _widened_difference(x::FixedWidthInteger, y::FixedWidthInteger)
+    return _signed_widen(x) - _signed_widen(y)
 end
 
 function _widened_difference(x::AbstractArray{<:Integer}, y::AbstractArray{<:Integer})
     return _widened_difference.(x, y)
+end
+
+_square_or_nothing(h) = h * h
+
+@inline function _square_or_nothing(h::FixedWidthInteger)
+    square, overflow = Base.Checked.mul_with_overflow(h, h)
+    return overflow ? nothing : square
+end
+
+_divide_by_square(x, h, square) = x / square
+_divide_by_square(x, h, ::Nothing) = x / h / h
+
+_extrapolation_difference(A, x, y) = x - y
+function _extrapolation_difference(::Union{AkimaInterpolation, CubicHermiteSpline}, x, y)
+    return _widened_difference(x, y)
 end
 
 _u_point(u::AbstractVector, idx) = u[idx]

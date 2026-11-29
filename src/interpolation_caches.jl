@@ -439,9 +439,9 @@ function _akima_init!(
     _akima_slopes!(b, m, u, t, Val(modified))
     @inbounds begin
         for i in 1:(n - 1)
-            dt = t[i + 1] - t[i]
+            dt = _widened_difference(t[i + 1], t[i])
             c[i] = (3 * m[i + 2] - 2 * b[i] - b[i + 1]) / dt
-            d[i] = (b[i] + b[i + 1] - 2 * m[i + 2]) / (dt * dt)
+            d[i] = _divide_by_square(b[i] + b[i + 1] - 2 * m[i + 2], dt, _square_or_nothing(dt))
         end
     end
     return nothing

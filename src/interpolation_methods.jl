@@ -54,7 +54,7 @@ function _extrapolate_left(A, t)
     elseif extrapolation_left == ExtrapolationType.Linear
         slope = _derivative(A, first(A.t), 1)
         u₁ = _first(A.u)
-        Δt = t - first(A.t)
+        Δt = _extrapolation_difference(A, t, first(A.t))
         @. u₁ + slope * Δt
     else
         _extrapolate_other(A, t, extrapolation_left)
@@ -72,7 +72,7 @@ function _extrapolate_right(A, t)
     elseif extrapolation_right == ExtrapolationType.Linear
         slope = _derivative(A, last(A.t), length(A.t))
         uₙ = _last(A.u)
-        Δt = t - last(A.t)
+        Δt = _extrapolation_difference(A, t, last(A.t))
         @. uₙ + slope * Δt
     else
         _extrapolate_other(A, t, extrapolation_right)
@@ -651,13 +651,13 @@ end
 
 function _interpolate(A::AkimaInterpolation{<:AbstractVector{<:Number}}, t::Number, iguess)
     idx = get_idx(A, t, iguess)
-    wj = t - A.t[idx]
+    wj = _widened_difference(t, A.t[idx])
     return @evalpoly wj A.u[idx] A.b[idx] A.c[idx] A.d[idx]
 end
 
 function _interpolate(A::AkimaInterpolation{<:AbstractArray}, t::Number, iguess)
     idx = get_idx(A, t, iguess)
-    wj = t - A.t[idx]
+    wj = _widened_difference(t, A.t[idx])
     uᵢ = _u_view(A.u, idx)
     bᵢ = _u_view(A.b, idx)
     cᵢ = _u_view(A.c, idx)
@@ -673,7 +673,7 @@ struct _AkimaEvaluator{Tu, Tt, Tb, Tc, Td}
     t::Tt
 end
 @inline function (e::_AkimaEvaluator)(idx::Integer, ttt)
-    @inbounds wj = ttt - e.t[idx]
+    @inbounds wj = _widened_difference(ttt, e.t[idx])
     return @inbounds @evalpoly wj e.u[idx] e.bv[idx] e.cv[idx] e.dv[idx]
 end
 
@@ -727,7 +727,7 @@ function _akima_eval_sorted!(
         u1 = @inbounds u[1]
         b1 = @inbounds bv[1]
         @inbounds while i <= m && tt[i] < t1
-            out[i] = u1 + b1 * (tt[i] - t1)
+            out[i] = u1 + b1 * _widened_difference(tt[i], t1)
             i += 1
         end
     else  # Extension
@@ -736,7 +736,7 @@ function _akima_eval_sorted!(
         c1 = @inbounds cv[1]
         d1 = @inbounds dv[1]
         @inbounds while i <= m && tt[i] < t1
-            wj = tt[i] - t1
+            wj = _widened_difference(tt[i], t1)
             out[i] = @evalpoly wj u1 b1 c1 d1
             i += 1
         end
@@ -766,7 +766,7 @@ function _akima_eval_sorted!(
         un = @inbounds u[n]
         bn = @inbounds bv[n]
         @inbounds while i <= m
-            out[i] = un + bn * (tt[i] - tn)
+            out[i] = un + bn * _widened_difference(tt[i], tn)
             i += 1
         end
     else  # Extension
@@ -776,7 +776,7 @@ function _akima_eval_sorted!(
         dn1 = @inbounds dv[n - 1]
         tn1 = @inbounds t[n - 1]
         @inbounds while i <= m
-            wj = tt[i] - tn1
+            wj = _widened_difference(tt[i], tn1)
             out[i] = @evalpoly wj un1 bn1 cn1 dn1
             i += 1
         end
@@ -1361,18 +1361,16 @@ function _interpolate(
         A::CubicHermiteSpline{<:AbstractArray}, t::Number, iguess
     )
     idx = get_idx(A, t, iguess)
-    Δt₀ = t - A.t[idx]
-    Δt₁ = t - A.t[idx + 1]
-    out = _u_view(A.u, idx) + Δt₀ * _u_view(A.du, idx)
     c₁, c₂ = get_parameters(A, idx)
-    out += Δt₀^2 * (c₁ + Δt₁ * c₂)
-    return out
+    return _cubic_hermite_segment_eval(
+        t, A.t[idx], A.t[idx + 1], _u_view(A.u, idx), _u_view(A.du, idx), c₁, c₂
+    )
 end
 
 @inline function _cubic_hermite_segment_eval(ttt, ti, tip1, ui, dui, c1, c2)
-    dt0 = ttt - ti
-    dt1 = ttt - tip1
-    return ui + dt0 * dui + dt0 * dt0 * (c1 + dt1 * c2)
+    dt0 = _widened_difference(ttt, ti)
+    dt1 = _widened_difference(ttt, tip1)
+    return ui + dt0 * (dui + dt0 * (c1 + dt1 * c2))
 end
 
 function (A::CubicHermiteSpline{<:AbstractVector{<:Number}})(
@@ -1423,7 +1421,7 @@ function _cubic_hermite_eval_sorted!(
         u1 = @inbounds u[1]
         du1 = @inbounds du[1]
         @inbounds while i <= m && tt[i] < t1
-            out[i] = u1 + du1 * (tt[i] - t1)
+            out[i] = u1 + du1 * _widened_difference(tt[i], t1)
             i += 1
         end
     else  # Extension
@@ -1495,7 +1493,7 @@ function _cubic_hermite_eval_sorted!(
         un = @inbounds u[n]
         dun = @inbounds du[n]
         @inbounds while i <= m
-            out[i] = un + dun * (tt[i] - tn)
+            out[i] = un + dun * _widened_difference(tt[i], tn)
             i += 1
         end
     else  # Extension

@@ -2269,6 +2269,86 @@ end
         end
     end
 
+    @testset "Cubic integer query offsets" begin
+        knots = UInt8[0, 10, 40]
+        values = [0.0, 1.0, 2.0]
+        for cache_parameters in (false, true)
+            A = MonotonicMakimaInterpolation(values, knots; cache_parameters)
+            # The first segment is 11x/90 + x²/1800 - x³/3600.
+            @test A(UInt8(5)) ≈ 85 // 144
+            @test A(Int8(5)) ≈ 85 // 144
+            out = zeros(2)
+            A(out, UInt8[5, 10])
+            @test out ≈ [85 / 144, 1.0]
+            @test DataInterpolations.derivative(A, UInt8(5)) ≈ 77 // 720
+            @test DataInterpolations.derivative(A, UInt8(5), 2) ≈ -13 // 1800
+            @test DataInterpolations.integral(A, UInt8(40)) ≈ 2935 // 54
+
+            B = MonotonicMakimaInterpolation(reshape(values, 1, :), knots; cache_parameters)
+            @test only(B(UInt8(5))) ≈ 85 // 144
+            @test only(DataInterpolations.derivative(B, UInt8(5))) ≈ 77 // 720
+            @test only(DataInterpolations.integral(B, UInt8(40))) ≈ 2935 // 54
+
+            # Zero end slopes give 3s² - 2s³ in normalized coordinates.
+            h = Int64(4294967296)
+            C = CubicHermiteSpline(zeros(2), [0.0, 1.0], [0, h]; cache_parameters)
+            q = 3 * (h ÷ 4)
+            @test C(q) ≈ 27 // 32
+            @test only(C(zeros(1), [q])) ≈ 27 // 32
+            @test DataInterpolations.derivative(C, q) * h ≈ 9 // 8
+            @test DataInterpolations.integral(C, q) / h ≈ 135 // 512
+
+            # Here even the width's widened integer square is too large.
+            wide_knots = Int64[-7000000000000000000, 7000000000000000000]
+            D = CubicHermiteSpline(zeros(2), [0.0, 1.0], wide_knots; cache_parameters)
+            @test D(0) ≈ 0.5
+            @test DataInterpolations.integral(D, 0) / 1.4e19 ≈ 3 // 32
+        end
+    end
+
+    @testset "Cubic large floating-point offsets" begin
+        for cache_parameters in (false, true)
+            A = MonotonicMakimaInterpolation(Float32[0, 1], Float32[0, 1.0e20]; cache_parameters)
+            @test A(5.0f19) ≈ 0.5f0
+            @test only(A(zeros(Float32, 1), Float32[5.0e19])) ≈ 0.5f0
+            @test DataInterpolations.integral(A, 5.0f19) ≈ 1.25f19
+        end
+    end
+
+    @testset "Cubic integer extrapolation offsets" begin
+        values = [0.0, 1.0, 2.0]
+        for constructor in (MonotonicMakimaInterpolation, AkimaInterpolation)
+            A = constructor(values, Int8[20, 30, 40]; extrapolation = ExtrapolationType.Linear)
+            @test A(Int8(-120)) ≈ -14.0
+            @test only(A(zeros(1), Int8[-120])) ≈ -14.0
+            @test DataInterpolations.integral(A, Int8(-120)) ≈ 980.0
+
+            for (extrapolation, expected) in (
+                    (ExtrapolationType.Extension, -0.5),
+                    (ExtrapolationType.Periodic, 1.5),
+                    (ExtrapolationType.Reflective, 0.5),
+                )
+                B = constructor(values, UInt8[10, 20, 30]; extrapolation)
+                @test B(UInt8(5)) ≈ expected
+                @test only(B(zeros(1), UInt8[5])) ≈ expected
+            end
+        end
+    end
+
+    @testset "Akima widened knot differences" begin
+        knots = Int8[-120, 10, 120]
+        values = [0.0, 1.0, 4.0]
+        for cache_parameters in (false, true)
+            A = AkimaInterpolation(values, knots; modified = true, cache_parameters)
+            reference = AkimaInterpolation(values, Float64.(knots); modified = true, cache_parameters)
+            @test A(-55.0) ≈ reference(-55.0)
+            @test A(Int8(9)) ≈ reference(9.0)
+            @test A(zeros(2), Int8[-55, 9]) ≈ reference.([-55.0, 9.0])
+            @test DataInterpolations.derivative(A, Int8(9)) ≈ DataInterpolations.derivative(reference, 9.0)
+            @test DataInterpolations.integral(A, Int8(9)) ≈ DataInterpolations.integral(reference, 9.0)
+        end
+    end
+
     @testset "Extrapolation and caching" begin
         u = [0.0, 0.05, 1.0, 1.05, 1.1]
         t = [0.0, 1.0, 1.1, 2.1, 3.1]

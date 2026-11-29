@@ -131,10 +131,10 @@ function _extrapolate_integral_left(A, t)
     return if extrapolation_left == ExtrapolationType.None
         throw(LeftExtrapolationError())
     elseif extrapolation_left == ExtrapolationType.Constant
-        _first(A.u) * (first(A.t) - t)
+        _first(A.u) * _extrapolation_difference(A, first(A.t), t)
     elseif extrapolation_left == ExtrapolationType.Linear
         slope = derivative(A, first(A.t))
-        Δt = first(A.t) - t
+        Δt = _extrapolation_difference(A, first(A.t), t)
         u₁ = _first(A.u)
         @. (u₁ - slope * Δt / 2) * Δt
     elseif extrapolation_left == ExtrapolationType.Extension
@@ -173,10 +173,10 @@ function _extrapolate_integral_right(A, t)
     return if extrapolation_right == ExtrapolationType.None
         throw(RightExtrapolationError())
     elseif extrapolation_right == ExtrapolationType.Constant
-        _last(A.u) * (t - last(A.t))
+        _last(A.u) * _extrapolation_difference(A, t, last(A.t))
     elseif extrapolation_right == ExtrapolationType.Linear
         slope = derivative(A, last(A.t))
-        Δt = t - last(A.t)
+        Δt = _extrapolation_difference(A, t, last(A.t))
         uₙ = _last(A.u)
         @. (uₙ + slope * Δt / 2) * Δt
     elseif extrapolation_right == ExtrapolationType.Extension
@@ -592,7 +592,7 @@ function _integral(
     c₁, c₂ = get_parameters(A, idx)
     tᵢ = A.t[idx]
     tᵢ₊₁ = A.t[idx + 1]
-    c = c₁ - c₂ * (tᵢ₊₁ - tᵢ)
+    c = c₁ - c₂ * _widened_difference(tᵢ₊₁, tᵢ)
     return integrate_cubic_polynomial(t1, t2, tᵢ, A.u[idx], A.du[idx], c, c₂)
 end
 
@@ -602,7 +602,7 @@ function _integral(
     c₁, c₂ = get_parameters(A, idx)
     tᵢ = A.t[idx]
     tᵢ₊₁ = A.t[idx + 1]
-    c = c₁ - c₂ * (tᵢ₊₁ - tᵢ)
+    c = c₁ - c₂ * _widened_difference(tᵢ₊₁, tᵢ)
     uᵢ = _u_view(A.u, idx)
     duᵢ = _u_view(A.du, idx)
     return integrate_cubic_polynomial(t1, t2, tᵢ, uᵢ, duᵢ, c, c₂)
