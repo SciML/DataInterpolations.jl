@@ -142,6 +142,45 @@ end
     end
 end
 
+@testset "Mixed-precision quadratic coefficients across intervals" begin
+    u = Real[Float16(0), Float16(1), Float16(4), 9.0]
+    for knots in (Float16[0, 1, 2, 3], SA[Float16(0), Float16(1), Float16(2), Float16(3)])
+        A = QuadraticInterpolation(u, knots; cache_parameters = true)
+        for x in (Float16(2.0^-13), Float16(1.25), Float16(2.5))
+            @test A(x) == Float64(x)^2
+        end
+        @test DataInterpolations.integral(A, 0.5, 2.5) ≈ 31 / 6
+    end
+end
+
+@testset "Analytic static spline and smoothed constant caches" begin
+    t = SA[0.0, 1.0, 2.0, 3.0]
+    for cp in (false, true)
+        quadratic = QuadraticSpline(t .^ 2, t; cache_parameters = cp)
+        @test quadratic(1.5) ≈ 1.5^2
+        # Unit-width intervals for the quadratic spline's local coordinates.
+        @test DataInterpolations.integral(quadratic, 0.5, 2.5) ≈ 31 / 6
+
+        cubic = CubicSpline(3 .+ 2 .* t, t; cache_parameters = cp)
+        @test cubic(1.5) ≈ 6.0
+        @test DataInterpolations.integral(cubic, 0.5, 2.5) ≈ 12.0
+
+        hermite = CubicHermiteSpline(3 .* t .^ 2, t .^ 3, t; cache_parameters = cp)
+        @test hermite(1.5) ≈ 1.5^3
+        @test DataInterpolations.integral(hermite, 0.5, 2.5) ≈ (2.5^4 - 0.5^4) / 4
+
+        quintic = QuinticHermiteSpline(20 .* t .^ 3, 5 .* t .^ 4, t .^ 5, t; cache_parameters = cp)
+        @test quintic(1.5) ≈ 1.5^5
+        @test DataInterpolations.integral(quintic, 0.5, 2.5) ≈ (2.5^6 - 0.5^6) / 6
+
+        smoothed = SmoothedConstantInterpolation(2 .* t, t; d_max = 0.25, cache_parameters = cp)
+        @test smoothed(0.875) ≈ 0.25
+        # Each full symmetric ramp has the area of its step. The first half of
+        # the left rising ramp, from 0.75 to 0.875, contributes 1/96.
+        @test DataInterpolations.integral(smoothed, 0.875, 2.5) ≈ 4 - 1 / 96
+    end
+end
+
 @testset "Large static inputs use bounded cache builders" begin
     t = SizedVector{18}(collect(0.0:17.0))
     u = SizedVector{18}(collect(3 .+ 2 .* t))
@@ -173,7 +212,7 @@ end
 end
 
 # Analytic samples of 1 + t (value 1.5 and integral 1.5 on [0, 1]).
-@testset "Unitful coefficient caches (default caching)" begin
+@testset "Unitful coefficient caches" begin
     t = [0.0, 1.0, 2.0]u"s"
     y = [1.0, 2.0, 3.0]u"m"
     dy = [1.0, 1.0, 1.0]u"m/s"
@@ -184,9 +223,11 @@ end
             (QuinticHermiteSpline, (ddy, dy, y, t)),
         )
         @testset "$(nameof(method))" begin
-            A = method(args...)
-            @test A(0.5u"s") ≈ 1.5u"m"
-            @test DataInterpolations.integral(A, 0.0u"s", 1.0u"s") ≈ 1.5u"m*s"
+            for cp in (false, true)
+                A = method(args...; cache_parameters = cp)
+                @test A(0.5u"s") ≈ 1.5u"m"
+                @test DataInterpolations.integral(A, 0.0u"s", 1.0u"s") ≈ 1.5u"m*s"
+            end
         end
     end
 end

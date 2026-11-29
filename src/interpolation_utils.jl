@@ -426,9 +426,13 @@ end
     end
 end
 
-cumulative_integral(::AbstractInterpolation, ::Bool) = nothing
+@inline function cumulative_integral(A::AbstractInterpolation, cache_parameters::Bool)
+    return cumulative_integral(A, Val(cache_parameters))
+end
 
-Base.@constprop :aggressive function _cumulative_integral(A, cache_parameters::Bool)
+cumulative_integral(::AbstractInterpolation, ::Val) = nothing
+
+function _cumulative_integral(A, ::Val{CacheParameters}) where {CacheParameters}
     Base.require_one_based_indexing(A.u)
     # Fewer than two knots ⇒ no intervals. Keep the empty-generator form so the
     # element type matches `_integral` (e.g. Int knots still yield Float64), which
@@ -438,7 +442,7 @@ Base.@constprop :aggressive function _cumulative_integral(A, cache_parameters::B
             _integral(A, idx, t1, t2) for (idx, t1, t2) in zip(1:0, A.t, A.t)
         )
     end
-    if cache_parameters
+    if CacheParameters
         return _filled_cumulative_integral(A.t, A)
     end
     sample = _integral(A, 1, A.t[1], A.t[2])
@@ -467,7 +471,7 @@ function _generator_cumulative_integral(A)
     )
 end
 
-function cumulative_integral(A::AbstractInterpolation{<:Number}, cache_parameters::Bool)
+function cumulative_integral(A::AbstractInterpolation{<:Number}, cache_parameters::Val)
     return _cumulative_integral(A, cache_parameters)
 end
 
@@ -479,7 +483,7 @@ end
 # type) for interpolations that genuinely support it — and so this keeps working as-is
 # for any future type that gains `_integral` support for this `u` shape.
 function cumulative_integral(
-        A::AbstractInterpolation{<:AbstractVector{<:Number}}, cache_parameters::Bool
+        A::AbstractInterpolation{<:AbstractVector{<:Number}}, cache_parameters::Val
     )
     Tt = eltype(A.t)
     return if hasmethod(_integral, Tuple{typeof(A), Int, Tt, Tt})

@@ -27,8 +27,15 @@ function _empty_cache(::AbstractArray, ::Type{T}) where {T}
     return T[]
 end
 
+function _promote_coefficients(coefficients::AbstractVector{T}) where {T}
+    isconcretetype(T) && return coefficients
+    P = mapreduce(typeof, promote_type, coefficients; init = Union{})
+    return isconcretetype(P) ? map(c -> convert(P, c), coefficients) : coefficients
+end
+
 function _unzip_parameters(parameters, ::Val{K}) where {K}
-    return ntuple(j -> map(p -> p[j], parameters), Val(K))
+    # Widen across intervals without mixing the types or units of different coefficients.
+    return ntuple(j -> _promote_coefficients(map(p -> p[j], parameters)), Val(K))
 end
 
 struct LinearParameterCache{pType}
