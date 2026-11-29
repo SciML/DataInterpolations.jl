@@ -1378,6 +1378,12 @@ end
     return ui + dt0 * dui + _hermite_square_product(dt0, c1 + dt1 * c2, x -> x * x)
 end
 
+@inline function _cubic_hermite_native_segment_eval(ttt, ti, tip1, ui, dui, c1, c2)
+    dt0 = ttt - ti
+    dt1 = ttt - tip1
+    return ui + dt0 * dui + dt0 * dt0 * (c1 + dt1 * c2)
+end
+
 function (A::CubicHermiteSpline{<:AbstractVector{<:Number}})(
         out::AbstractVector, tt::AbstractVector
     )
@@ -1399,6 +1405,22 @@ end
 function _cubic_hermite_eval_sorted!(
         out::AbstractVector, A::CubicHermiteSpline{<:AbstractVector{<:Number}}, tt::AbstractVector
     )
+    if eltype(A.t) === Int && eltype(tt) === Int && !isempty(tt)
+        lo = min(first(A.t), first(tt))
+        hi = max(last(A.t), last(tt))
+        span, overflow = Base.Checked.sub_with_overflow(hi, lo)
+        # Both sequences are sorted, so this bounds every offset and its square.
+        if !overflow && span <= isqrt(typemax(Int))
+            return _cubic_hermite_eval_sorted!(out, A, tt, _cubic_hermite_native_segment_eval)
+        end
+    end
+    return _cubic_hermite_eval_sorted!(out, A, tt, _cubic_hermite_segment_eval)
+end
+
+function _cubic_hermite_eval_sorted!(
+        out::AbstractVector, A::CubicHermiteSpline{<:AbstractVector{<:Number}}, tt::AbstractVector,
+        evaluate_segment::F
+    ) where {F}
     u = A.u
     t = A.t
     du = A.du
@@ -1435,7 +1457,7 @@ function _cubic_hermite_eval_sorted!(
         tip1 = @inbounds t[2]
         c1, c2 = get_parameters(A, 1)
         @inbounds while i <= m && tt[i] < t1
-            out[i] = _cubic_hermite_segment_eval(tt[i], t1, tip1, ui, dui, c1, c2)
+            out[i] = evaluate_segment(tt[i], t1, tip1, ui, dui, c1, c2)
             i += 1
         end
     end
@@ -1461,7 +1483,7 @@ function _cubic_hermite_eval_sorted!(
                 j = i_first_interior + k - 1
                 ttt = tt[j]
                 c1, c2 = get_parameters(A, idx)
-                out[j] = _cubic_hermite_segment_eval(
+                out[j] = evaluate_segment(
                     ttt, t[idx], t[idx + 1], u[idx], du[idx], c1, c2
                 )
             end
@@ -1473,7 +1495,7 @@ function _cubic_hermite_eval_sorted!(
                         idx += 1
                     end
                     c1, c2 = get_parameters(A, idx)
-                    out[i_local] = _cubic_hermite_segment_eval(
+                    out[i_local] = evaluate_segment(
                         ttt, t[idx], t[idx + 1], u[idx], du[idx], c1, c2
                     )
                     i_local += 1
@@ -1507,7 +1529,7 @@ function _cubic_hermite_eval_sorted!(
         dui = @inbounds du[n - 1]
         c1, c2 = get_parameters(A, n - 1)
         @inbounds while i <= m
-            out[i] = _cubic_hermite_segment_eval(tt[i], ti, tn, ui, dui, c1, c2)
+            out[i] = evaluate_segment(tt[i], ti, tn, ui, dui, c1, c2)
             i += 1
         end
     end

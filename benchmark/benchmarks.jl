@@ -46,6 +46,16 @@ SUITE["eval"]["cubic_vector"] = @benchmarkable $cubic($t_eval)
 SUITE["eval"]["akima_vector"] = @benchmarkable $akima($t_eval)
 SUITE["eval"]["constant_vector"] = @benchmarkable $const_interp($t_eval)
 
+hermite_knots = Int64.(0:2:398)
+hermite_queries = Int64.(1:2:397)
+hermite_out = zeros(length(hermite_queries))
+cached_hermite = CubicHermiteSpline(
+    0.0625 .* cos.(0.0625 .* hermite_knots), sin.(0.0625 .* hermite_knots),
+    hermite_knots; cache_parameters = true
+)
+SUITE["eval"]["cached_hermite_integer_queries"] =
+    @benchmarkable $cached_hermite($hermite_out, $hermite_queries)
+
 # =============================================================================
 # Derivatives
 # =============================================================================
@@ -72,12 +82,14 @@ SUITE["vector_valued"]["eval"] = @benchmarkable $lin_vv(5.4321)
 integral_knots = Float64.(0:11)
 integral_values = [sin(0.2 * i + 0.1 * t) for i in 1:8, t in integral_knots]
 integral_slopes = [0.1 * cos(0.2 * i + 0.1 * t) for i in 1:8, t in integral_knots]
-SUITE["vector_valued"]["integral"] = BenchmarkGroup()
-for A in (
-        AkimaInterpolation(integral_values, integral_knots),
-        CubicHermiteSpline(integral_slopes, integral_values, integral_knots),
-        CubicSpline(integral_values, integral_knots),
-    )
-    SUITE["vector_valued"]["integral"][string(nameof(typeof(A)))] =
-        @benchmarkable DataInterpolations.integral($A, 0.25, 10.75)
+for (group, knots) in (("integral", integral_knots), ("integer_integral", Int64.(integral_knots)))
+    SUITE["vector_valued"][group] = BenchmarkGroup()
+    for A in (
+            AkimaInterpolation(integral_values, knots),
+            CubicHermiteSpline(integral_slopes, integral_values, knots),
+            CubicSpline(integral_values, knots),
+        )
+        SUITE["vector_valued"][group][string(nameof(typeof(A)))] =
+            @benchmarkable DataInterpolations.integral($A, 0.25, 10.75)
+    end
 end

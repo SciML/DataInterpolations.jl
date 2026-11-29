@@ -674,7 +674,7 @@ end
 function integrate_cubic_polynomial(t1, t2, offset, a, b, c, d)
     if (t1 isa FixedWidthInteger && t2 isa FixedWidthInteger) ||
             (offset isa FixedWidthInteger && (t1 isa FixedWidthInteger || t2 isa FixedWidthInteger))
-        return _integrate_cubic_integer_offsets(t1, t2, offset, a, b, c, d)
+        return _integrate_cubic_checked(t1, t2, offset, a, b, c, d)
     end
 
     t1_rel = t1 - offset
@@ -685,10 +685,40 @@ function integrate_cubic_polynomial(t1, t2, offset, a, b, c, d)
     return Δt * (a + t_sum * (b / 2 + d * t_sq_sum / 4) + c * (t_sq_sum + t1_rel * t2_rel) / 3)
 end
 
-function _integrate_cubic_integer_offsets(t1, t2, offset, a, b, c, d)
+@inline _checked_cubic_op(op, checked, x, y) = op(x, y), false
+@inline _checked_cubic_op(op, checked, x::T, y::T) where {T <: FixedWidthInteger} = checked(x, y)
+
+@inline function _checked_cubic_op(op, checked, x::FixedWidthInteger, y::FixedWidthInteger)
+    T = promote_type(typeof(x), typeof(y))
+    if typemin(T) <= x <= typemax(T) && typemin(T) <= y <= typemax(T)
+        return checked(T(x), T(y))
+    end
+    return zero(T), true
+end
+
+function _integrate_cubic_checked(t1, t2, offset, a, b, c, d)
+    x, x_overflow = _checked_cubic_op(-, Base.Checked.sub_with_overflow, t1, offset)
+    y, y_overflow = _checked_cubic_op(-, Base.Checked.sub_with_overflow, t2, offset)
+    Δt, width_overflow = _checked_cubic_op(-, Base.Checked.sub_with_overflow, t2, t1)
+    if !(x_overflow | y_overflow | width_overflow)
+        t_sum, sum_overflow = _checked_cubic_op(+, Base.Checked.add_with_overflow, x, y)
+        x², x_sq_overflow = _checked_cubic_op(*, Base.Checked.mul_with_overflow, x, x)
+        y², y_sq_overflow = _checked_cubic_op(*, Base.Checked.mul_with_overflow, y, y)
+        t_sq_sum, sq_sum_overflow = _checked_cubic_op(+, Base.Checked.add_with_overflow, x², y²)
+        xy, product_overflow = _checked_cubic_op(*, Base.Checked.mul_with_overflow, x, y)
+        quadratic, quadratic_overflow = _checked_cubic_op(+, Base.Checked.add_with_overflow, t_sq_sum, xy)
+        if !(sum_overflow | x_sq_overflow | y_sq_overflow | sq_sum_overflow | product_overflow | quadratic_overflow)
+            return Δt * (a + t_sum * (b / 2 + d * t_sq_sum / 4) + c * quadratic / 3)
+        end
+    end
+
     x = _widened_difference(t1, offset)
     y = _widened_difference(t2, offset)
     Δt = _widened_difference(t2, t1)
+    return _cubic_integral_factored.(x, y, Δt, a, b, c, d)
+end
+
+@inline function _cubic_integral_factored(x, y, Δt, a, b, c, d)
     # Multiply by a coefficient before multiplying offsets together.
     cx = x * c
     quadratic = x * cx + y * (cx + y * c)
@@ -804,8 +834,26 @@ _widened_difference(x, y) = x - y
 _signed_widen(x) = signed(widen(x))
 _signed_widen(x::Bool) = Int(x)
 
-function _widened_difference(x::FixedWidthInteger, y::FixedWidthInteger)
+@inline function _widened_difference(x::FixedWidthInteger, y::FixedWidthInteger)
+    if x isa Union{Int128, UInt128} || y isa Union{Int128, UInt128}
+        return _difference_128(x, y)
+    end
     return _signed_widen(x) - _signed_widen(y)
+end
+
+function _difference_128(x, y)
+    if typemin(Int128) <= x <= typemax(Int128) && typemin(Int128) <= y <= typemax(Int128)
+        difference, overflow = Base.Checked.sub_with_overflow(Int128(x), Int128(y))
+        overflow || return difference
+    elseif x >= 0 && y >= 0
+        negative = x < y
+        magnitude = negative ? UInt128(y) - UInt128(x) : UInt128(x) - UInt128(y)
+        if magnitude <= UInt128(typemax(Int128))
+            return negative ? -Int128(magnitude) : Int128(magnitude)
+        end
+        negative && magnitude == UInt128(typemax(Int128)) + 1 && return typemin(Int128)
+    end
+    return big(x) - big(y)
 end
 
 function _widened_difference(x::AbstractArray{<:Integer}, y::AbstractArray{<:Integer})

@@ -2113,6 +2113,16 @@ end
             @test only(A(zeros(1), [0.25])) ≈ 4.625e307
         end
     end
+
+    @testset "Small 128-bit knot offsets" begin
+        for T in (Int128, UInt128), cache_parameters in (false, true)
+            A = CubicHermiteSpline(zeros(4), [0.0, 1.0, 2.0, 3.0], T[0, 1, 2, 3]; cache_parameters)
+            @test A(T(1)) === 1.0
+            @test A(0.5) === 0.5
+            @test DataInterpolations.integral(A, T(0), T(2)) === 2.0
+            @test DataInterpolations.integral(A, 0, 2) === 2.0
+        end
+    end
 end
 
 @testset "PCHIPInterpolation" begin

@@ -57,7 +57,7 @@ _second_derivative_query(A, t) = t
 function _second_derivative_query(A::Union{AkimaInterpolation, CubicHermiteSpline}, t::FixedWidthInteger)
     knot = first(A.t)
     # The backwards ForwardDiff pass negates both the query and its perturbation.
-    return knot isa FixedWidthInteger ? _widened_difference(t, zero(knot)) : _signed_widen(t)
+    return knot isa FixedWidthInteger ? _signed_widen(t) - _signed_widen(zero(knot)) : _signed_widen(t)
 end
 
 # Zero of the derivative's value type, shaped like one data point.
