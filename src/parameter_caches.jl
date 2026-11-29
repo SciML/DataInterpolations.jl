@@ -237,14 +237,17 @@ function CubicHermiteParameterCache(du, u, t, cache_parameters)
     end
 end
 
+_divide_by_square(x, h) = x / h^2
+_divide_by_square(x, h::Integer) = x / h / h
+
 function cubic_hermite_spline_parameters(du, u, t, idx)
-    Δt = t[idx + 1] - t[idx]
+    Δt = _widened_difference(t[idx + 1], t[idx])
     u₀ = _u_view(u, idx)
     u₁ = _u_view(u, idx + 1)
     du₀ = _u_view(du, idx)
     du₁ = _u_view(du, idx + 1)
-    c₁ = (u₁ - u₀ - du₀ * Δt) / Δt^2
-    c₂ = (du₁ - du₀ - 2c₁ * Δt) / Δt^2
+    c₁ = _divide_by_square(_widened_difference(u₁, u₀) - du₀ * Δt, Δt)
+    c₂ = _divide_by_square(du₁ - du₀ - 2c₁ * Δt, Δt)
     return c₁, c₂
 end
 

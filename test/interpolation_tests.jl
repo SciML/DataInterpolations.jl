@@ -2252,6 +2252,23 @@ end
         @test MonotonicMakimaInterpolation([1.0, 1.0], [0.0, 2.0]).du == [0.0, 0.0]
     end
 
+    @testset "Integer differences" begin
+        for cache_parameters in (false, true)
+            A = MonotonicMakimaInterpolation(UInt8[3, 2], [0, 1]; cache_parameters)
+            @test A(0) == 3.0
+            @test A(0.5) == 2.5
+            @test A(1) == 2.0
+
+            B = MonotonicMakimaInterpolation(Int8[-100, 100], [0, 1]; cache_parameters)
+            @test B(0) == -100.0
+            @test B(0.5) == 0.0
+            @test B(1) == 100.0
+
+            C = MonotonicMakimaInterpolation([0.0, 1.0], Int64[0, 4294967296]; cache_parameters)
+            @test C(2147483648.0) == 0.5
+        end
+    end
+
     @testset "Extrapolation and caching" begin
         u = [0.0, 0.05, 1.0, 1.05, 1.1]
         t = [0.0, 1.0, 1.1, 2.1, 3.1]

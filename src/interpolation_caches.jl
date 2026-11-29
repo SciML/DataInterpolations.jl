@@ -374,7 +374,7 @@ function _akima_slopes!(
     n = length(u)
     @inbounds begin
         for i in 1:(n - 1)
-            m[i + 2] = (u[i + 1] - u[i]) / (t[i + 1] - t[i])
+            m[i + 2] = _widened_difference(u[i + 1], u[i]) / _widened_difference(t[i + 1], t[i])
         end
         if n == 2
             # A single secant: its linear extrapolation is the secant itself, which

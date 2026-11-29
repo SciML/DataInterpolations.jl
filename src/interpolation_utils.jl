@@ -782,6 +782,21 @@ get_transition_ts(A::AbstractInterpolation) = A.t
 _u_view(u::AbstractVector, idx) = u[idx]
 _u_view(u::AbstractArray, idx) = selectdim(u, ndims(u), idx)
 
+_widened_difference(x, y) = x - y
+
+function _widened_difference(x::T, y::T) where {
+        T <: Union{
+            Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128,
+        },
+    }
+    # Widen first so both the operands and their signed difference are representable.
+    return signed(widen(x)) - signed(widen(y))
+end
+
+function _widened_difference(x::AbstractArray{<:Integer}, y::AbstractArray{<:Integer})
+    return _widened_difference.(x, y)
+end
+
 _u_point(u::AbstractVector, idx) = u[idx]
 _u_point(u::AbstractArray, idx) = copy(_u_view(u, idx))
 
