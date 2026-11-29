@@ -97,6 +97,13 @@ A = QuadraticInterpolation(u, t)
         A = LinearInterpolation(u_s, t_s; cache_parameters = cp)
         A_inv = invert_integral(A)
         @test A_inv(integral(A, 1.0)) ≈ 1.0
+        # Area over [0, 1.5]: a unit-wide trapezoid and a half-wide trapezoid.
+        @test A_inv(2.75) ≈ 1.5
+
+        large = Int64(1) << 53
+        t_mixed = SA[0, 1, 2, 3]
+        A_mixed = ConstantInterpolation(Real[large + 1, 4, 2.5, 1], t_mixed; cache_parameters = cp)
+        @test invert_integral(A_mixed)(large + 3) == 1.5
     end
 
     A = LinearInterpolation([1.0, 2.0, 4.0], [0.0, 1.0, 2.0]; cache_parameters = true)

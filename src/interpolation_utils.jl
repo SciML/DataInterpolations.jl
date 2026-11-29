@@ -438,21 +438,25 @@ Base.@constprop :aggressive function _cumulative_integral(A, cache_parameters::B
             _integral(A, idx, t1, t2) for (idx, t1, t2) in zip(1:0, A.t, A.t)
         )
     end
-    sample = _integral(A, 1, A.t[1], A.t[2])
     if cache_parameters
         return _filled_cumulative_integral(A.t, A)
     end
+    sample = _integral(A, 1, A.t[1], A.t[2])
     return _empty_cache(A.t, typeof(sample))
 end
 
-# Static knots: materialize an `SVector` of segments then `cumsum` (still isbits).
-function _filled_cumulative_integral(::StaticArray, A)
-    segs = _map_segments(A.t, i -> _integral(A, i, A.t[i], A.t[i + 1]))
-    return cumsum(segs)
+@inline function _filled_cumulative_integral(t::StaticArray{Tuple{N}, <:Any, 1}, A) where {N}
+    N - 1 > STATIC_CACHE_MAX_LENGTH && return _generator_cumulative_integral(A)
+    segments = ntuple(i -> _integral(A, i, t[i], t[i + 1]), Val(N - 1))
+    # Tuples retain the type of each prefix when later terms widen the sum.
+    # A static array scan promotes every prefix to one type, which can lose precision.
+    return _static_cache(t, cumsum(segments))
 end
 
-# Dynamic knots: accumulate with a single generator `cumsum` (no temporary buffer).
-function _filled_cumulative_integral(::AbstractArray, A)
+_filled_cumulative_integral(::AbstractArray, A) = _generator_cumulative_integral(A)
+
+# Accumulate with a single generator `cumsum` (no temporary buffer).
+function _generator_cumulative_integral(A)
     return cumsum(
         _integral(A, idx, t1, t2)
             for (idx, t1, t2) in

@@ -1,5 +1,5 @@
 using DataInterpolations
-using StaticArrays: SVector, SA
+using StaticArrays: SA, SVector, SizedVector
 using Unitful
 
 function test_cached_integration(method, args...)
@@ -116,6 +116,40 @@ end
             @test A(2.5) ≈ method(collect.(args)...; cache_parameters = cp)(2.5)
         end
     end
+end
+
+@testset "Mixed-type static integral prefixes" begin
+    t = SA[0, 1, 2, 3]
+    large = Int64(1) << 53
+    A = ConstantInterpolation(Real[large + 1, 4, 2.5, 1], t; cache_parameters = true)
+    @test A.I[1] === large + 1
+    @test A.I[2] === large + 5
+    @test DataInterpolations.integral(A, 0, 2) == large + 5
+
+    A16 = ConstantInterpolation(Real[100000, 1, Float16(0.5), 1], t; cache_parameters = true)
+    @test A16.I[2] === 100001
+    @test DataInterpolations.integral(A16, 0, 2) == 100001
+end
+
+@testset "Analytic multi-interval static integrals" begin
+    t = SA[0.0, 1.0, 2.0, 3.0]
+    for cp in (false, true)
+        linear = LinearInterpolation(3 .+ 2 .* t, t; cache_parameters = cp)
+        @test DataInterpolations.integral(linear, 0.25, 2.75) ≈ 15.0
+
+        quadratic = QuadraticInterpolation(1 .+ t .^ 2, t; cache_parameters = cp)
+        @test DataInterpolations.integral(quadratic, 0.5, 2.5) ≈ 43 / 6
+    end
+end
+
+@testset "Large static inputs use bounded cache builders" begin
+    t = SizedVector{18}(collect(0.0:17.0))
+    u = SizedVector{18}(collect(3 .+ 2 .* t))
+    A = LinearInterpolation(u, t; cache_parameters = true)
+    @test A.p.slope isa Vector{Float64}
+    @test A.I isa Vector{Float64}
+    @test A(1.5) == 6.0
+    @test DataInterpolations.integral(A, 0.0, 17.0) ≈ 340.0
 end
 
 @testset "Static cache inference" begin

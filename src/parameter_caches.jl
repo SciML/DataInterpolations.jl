@@ -1,6 +1,13 @@
-function _map_cache(prototype::StaticArray{Tuple{N}, <:Any, 1}, f, ::Val{M}) where {N, M}
-    vals = ntuple(f, Val(M))
-    return similar_type(prototype, eltype(typeof(vals)), Size(M))(vals)
+# Keep tuple construction and the static maps over cached coefficients small.
+const STATIC_CACHE_MAX_LENGTH = 16
+
+@inline function _static_cache(prototype, vals::NTuple{N, Any}) where {N}
+    return similar_type(prototype, eltype(typeof(vals)), Size(N))(vals)
+end
+
+@inline function _map_cache(prototype::StaticArray{Tuple{N}, <:Any, 1}, f, ::Val{M}) where {N, M}
+    M > STATIC_CACHE_MAX_LENGTH && return _map_cache(prototype, f, M)
+    return _static_cache(prototype, ntuple(f, Val(M)))
 end
 
 function _map_cache(::AbstractArray, f, n::Integer)
