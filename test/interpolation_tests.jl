@@ -1392,7 +1392,7 @@ end
     @test A(2.5) ≈ (uv[1] + uv[2]) / 2
     # Test allocation-free interpolation with Vector{StaticArrays.SVector}
     u_s = [convert(SVector{length(uv[1])}, i) for i in uv]
-    @test_broken @inferred(
+    @test @inferred(
         SmoothedConstantInterpolation(
             u_s, t; d_max
         )
