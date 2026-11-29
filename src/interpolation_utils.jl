@@ -525,7 +525,7 @@ function get_parameters(A::CubicSpline, idx)
     end
 end
 
-function get_parameters(A::CubicHermiteSpline, idx)
+@inline function get_parameters(A::CubicHermiteSpline, idx)
     return if A.cache_parameters
         A.p.c₁[idx], A.p.c₂[idx]
     else
@@ -597,27 +597,80 @@ function du_PCHIP(u::AbstractVector{<:Number}, t)
     return _du.(eachindex(t))
 end
 
-# Builds each dimension's PCHIP derivative independently, by reusing the scalar
-# `du_PCHIP` kernel on a length-`n` scalar slice per leading index (row of a Matrix,
-# component of a Vector{Vector}, ...), matching the `AkimaInterpolation` pattern.
-function du_PCHIP(u::AbstractArray{T, N}, t) where {T, N}
+# Knot slopes of `MonotonicMakimaInterpolation`: makima slopes, followed by a sign pass
+# and the square Fritsch–Carlson limiter. See the docstring of
+# `MonotonicMakimaInterpolation` for the precise algorithm.
+function du_monotonic_makima(u::AbstractVector{<:Number}, t)
     n = length(t)
-    dims = size(u)[1:(end - 1)]
-    du = Array{T}(undef, dims..., n)
-    u_flat = reshape(u, :, n)
-    du_flat = reshape(du, :, n)
-    for i in axes(u_flat, 1)
-        du_flat[i, :] .= du_PCHIP(u_flat[i, :], t)
+    T = typeof(oneunit(eltype(u)) / oneunit(eltype(t)))
+    du = Vector{T}(undef, n)
+    # `m[k + 2]` is the secant of segment `k`, see `_akima_slopes!`.
+    m = Vector{T}(undef, n + 3)
+    _akima_slopes!(du, m, u, t, Val(true))
+    # `ifelse`/`&`, not `if`/`&&`, so `u` may hold symbolic entries.
+    @inbounds begin
+        # Sign pass: keep a slope only if it has the same (nonzero) sign as every
+        # adjacent secant, so local extrema and flat segments get a zero slope.
+        for i in 1:n
+            sₗ = m[i + ifelse(i > 1, 1, 2)]
+            sᵣ = m[i + ifelse(i < n, 2, 1)]
+            keep = (sign(du[i]) == sign(sₗ)) & (sign(du[i]) == sign(sᵣ))
+            du[i] = ifelse(keep, du[i], zero(T))
+        end
+        # Square Fritsch–Carlson limiter, segment by segment from left to right: if
+        # `max(α, β) > 3`, scale both end slopes by `3 / max(α, β)`. A slope shared with
+        # the previous segment can only shrink here, which keeps that segment's `(α, β)`
+        # inside the square.
+        for k in 1:(n - 1)
+            s = m[k + 2]
+            nonzero = s != 0
+            s_safe = ifelse(nonzero, s, oneunit(s))
+            α = du[k] / s_safe
+            β = du[k + 1] / s_safe
+            αβ_max = ifelse(α > β, α, β)
+            limit = nonzero & (αβ_max > 3)
+            # One factor `r = 3 / max(α, β)` for both end slopes; the larger scaled slope
+            # is then `3s` up to rounding (a few ulps), not exactly `3s`. Since `r ≤ 1`, a
+            # scaled slope never grows.
+            r = 3 / ifelse(limit, αβ_max, one(αβ_max))
+            # If a slope/secant ratio overflowed, normalize by the dominant slope
+            # first; the common multiplier `r` would otherwise be exactly zero.
+            dmax = max(abs(du[k]), abs(du[k + 1]))
+            dmax_safe = ifelse(limit, dmax, oneunit(dmax))
+            overflow = !isfinite(αβ_max)
+            dₗ = ifelse(overflow, (du[k] / dmax_safe) * (3 * abs(s)), r * du[k])
+            dᵣ = ifelse(overflow, (du[k + 1] / dmax_safe) * (3 * abs(s)), r * du[k + 1])
+            du[k] = ifelse(limit, dₗ, du[k])
+            du[k + 1] = ifelse(limit, dᵣ, du[k + 1])
+        end
     end
     return du
 end
 
-function du_PCHIP(u::AbstractVector{<:AbstractVector{T}}, t) where {T}
+# Builds each dimension's knot slopes independently, by reusing a scalar slope kernel
+# `du_fn(u, t)` (e.g. `du_PCHIP`) on a length-`n` scalar slice per leading index (row of
+# a Matrix, component of a Vector{Vector}, ...), matching the `AkimaInterpolation` pattern.
+function _du_per_dimension(du_fn, u::AbstractArray{T, N}, t) where {T, N}
+    n = length(t)
+    dims = size(u)[1:(end - 1)]
+    # Match the scalar kernel: division and the time type can promote the slopes.
+    S = typeof(oneunit(T) / oneunit(eltype(t)))
+    du = Array{S}(undef, dims..., n)
+    u_flat = reshape(u, :, n)
+    du_flat = reshape(du, :, n)
+    for i in axes(u_flat, 1)
+        du_flat[i, :] .= du_fn(u_flat[i, :], t)
+    end
+    return du
+end
+
+function _du_per_dimension(du_fn, u::AbstractVector{<:AbstractVector{T}}, t) where {T}
     dim = length(u[1])
-    du = [Vector{T}(undef, dim) for _ in eachindex(u)]
+    S = typeof(oneunit(T) / oneunit(eltype(t)))
+    du = [Vector{S}(undef, dim) for _ in eachindex(u)]
     for j in 1:dim
         u_j = [u_[j] for u_ in u]
-        du_j = du_PCHIP(u_j, t)
+        du_j = du_fn(u_j, t)
         for i in eachindex(t)
             du[i][j] = du_j[i]
         end
@@ -625,13 +678,67 @@ function du_PCHIP(u::AbstractVector{<:AbstractVector{T}}, t) where {T}
     return du
 end
 
+du_PCHIP(u::AbstractArray, t) = _du_per_dimension(du_PCHIP, u, t)
+du_PCHIP(u::AbstractVector{<:AbstractVector}, t) = _du_per_dimension(du_PCHIP, u, t)
+du_monotonic_makima(u::AbstractArray, t) = _du_per_dimension(du_monotonic_makima, u, t)
+function du_monotonic_makima(u::AbstractVector{<:AbstractVector}, t)
+    return _du_per_dimension(du_monotonic_makima, u, t)
+end
+
 function integrate_cubic_polynomial(t1, t2, offset, a, b, c, d)
+    if (t1 isa FixedWidthInteger && t2 isa FixedWidthInteger) ||
+            (offset isa FixedWidthInteger && (t1 isa FixedWidthInteger || t2 isa FixedWidthInteger))
+        return _integrate_cubic_checked(t1, t2, offset, a, b, c, d)
+    end
+
     t1_rel = t1 - offset
     t2_rel = t2 - offset
     t_sum = t1_rel + t2_rel
     t_sq_sum = t1_rel^2 + t2_rel^2
     Δt = t2 - t1
     return Δt * (a + t_sum * (b / 2 + d * t_sq_sum / 4) + c * (t_sq_sum + t1_rel * t2_rel) / 3)
+end
+
+@inline _checked_cubic_op(op, checked, x, y) = op(x, y), false
+@inline _checked_cubic_op(op, checked, x::T, y::T) where {T <: FixedWidthInteger} = checked(x, y)
+
+@inline function _checked_cubic_op(op, checked, x::FixedWidthInteger, y::FixedWidthInteger)
+    T = promote_type(typeof(x), typeof(y))
+    if typemin(T) <= x <= typemax(T) && typemin(T) <= y <= typemax(T)
+        return checked(T(x), T(y))
+    end
+    return zero(T), true
+end
+
+function _integrate_cubic_checked(t1, t2, offset, a, b, c, d)
+    x, x_overflow = _checked_cubic_op(-, Base.Checked.sub_with_overflow, t1, offset)
+    y, y_overflow = _checked_cubic_op(-, Base.Checked.sub_with_overflow, t2, offset)
+    Δt, width_overflow = _checked_cubic_op(-, Base.Checked.sub_with_overflow, t2, t1)
+    if !(x_overflow | y_overflow | width_overflow)
+        t_sum, sum_overflow = _checked_cubic_op(+, Base.Checked.add_with_overflow, x, y)
+        x², x_sq_overflow = _checked_cubic_op(*, Base.Checked.mul_with_overflow, x, x)
+        y², y_sq_overflow = _checked_cubic_op(*, Base.Checked.mul_with_overflow, y, y)
+        t_sq_sum, sq_sum_overflow = _checked_cubic_op(+, Base.Checked.add_with_overflow, x², y²)
+        xy, product_overflow = _checked_cubic_op(*, Base.Checked.mul_with_overflow, x, y)
+        quadratic, quadratic_overflow = _checked_cubic_op(+, Base.Checked.add_with_overflow, t_sq_sum, xy)
+        if !(sum_overflow | x_sq_overflow | y_sq_overflow | sq_sum_overflow | product_overflow | quadratic_overflow)
+            return Δt * (a + t_sum * (b / 2 + d * t_sq_sum / 4) + c * quadratic / 3)
+        end
+    end
+
+    x = _widened_difference(t1, offset)
+    y = _widened_difference(t2, offset)
+    Δt = _widened_difference(t2, t1)
+    return _cubic_integral_factored.(x, y, Δt, a, b, c, d)
+end
+
+@inline function _cubic_integral_factored(x, y, Δt, a, b, c, d)
+    # Multiply by a coefficient before multiplying offsets together.
+    cx = x * c
+    quadratic = x * cx + y * (cx + y * c)
+    cubic = x * (x * d) + y * (y * d)
+    linear_and_cubic = b / 2 + cubic / 4
+    return Δt * (a + x * linear_and_cubic + y * linear_and_cubic + quadratic / 3)
 end
 
 function integrate_quintic_polynomial(t1, t2, offset, a, b, c, d, e, f)
@@ -658,16 +765,16 @@ function munge_extrapolation(extrapolation, extrapolation_left, extrapolation_ri
 end
 
 function transformation_periodic(A, t)
-    Δt = last(A.t) - first(A.t)
-    n, t_ = fldmod(t - first(A.t), Δt)
+    Δt = _extrapolation_difference(A, last(A.t), first(A.t))
+    n, t_ = fldmod(_extrapolation_difference(A, t, first(A.t)), Δt)
     t_ += first(A.t)
     (n > 0) && (n -= 1)
     return t_, n
 end
 
 function transformation_reflective(A, t)
-    Δt = last(A.t) - first(A.t)
-    n, t_ = fldmod(t - first(A.t), Δt)
+    Δt = _extrapolation_difference(A, last(A.t), first(A.t))
+    n, t_ = fldmod(_extrapolation_difference(A, t, first(A.t)), Δt)
     t_ = isodd(n) ? last(A.t) - t_ : first(A.t) + t_
     (n > 0) && (n -= 1)
     return t_, n
@@ -735,6 +842,52 @@ get_transition_ts(A::AbstractInterpolation) = A.t
 # hand back to the caller.
 _u_view(u::AbstractVector, idx) = u[idx]
 _u_view(u::AbstractArray, idx) = selectdim(u, ndims(u), idx)
+
+_widened_difference(x, y) = x - y
+
+_signed_widen(x) = signed(widen(x))
+_signed_widen(x::Bool) = Int(x)
+
+@inline function _widened_difference(x::FixedWidthInteger, y::FixedWidthInteger)
+    if x isa Union{Int128, UInt128} || y isa Union{Int128, UInt128}
+        return _difference_128(x, y)
+    end
+    return _signed_widen(x) - _signed_widen(y)
+end
+
+function _difference_128(x, y)
+    if typemin(Int128) <= x <= typemax(Int128) && typemin(Int128) <= y <= typemax(Int128)
+        difference, overflow = Base.Checked.sub_with_overflow(Int128(x), Int128(y))
+        overflow || return difference
+    elseif x >= 0 && y >= 0
+        negative = x < y
+        magnitude = negative ? UInt128(y) - UInt128(x) : UInt128(x) - UInt128(y)
+        if magnitude <= UInt128(typemax(Int128))
+            return negative ? -Int128(magnitude) : Int128(magnitude)
+        end
+        negative && magnitude == UInt128(typemax(Int128)) + 1 && return typemin(Int128)
+    end
+    return big(x) - big(y)
+end
+
+function _widened_difference(x::AbstractArray{<:Integer}, y::AbstractArray{<:Integer})
+    return _widened_difference.(x, y)
+end
+
+_square_or_nothing(h) = h * h
+
+@inline function _square_or_nothing(h::FixedWidthInteger)
+    square, overflow = Base.Checked.mul_with_overflow(h, h)
+    return overflow ? nothing : square
+end
+
+_divide_by_square(x, h, square) = x / square
+_divide_by_square(x, h, ::Nothing) = x / h / h
+
+_extrapolation_difference(A, x, y) = x - y
+function _extrapolation_difference(::Union{AkimaInterpolation, CubicHermiteSpline}, x, y)
+    return _widened_difference(x, y)
+end
 
 _u_point(u::AbstractVector, idx) = u[idx]
 _u_point(u::AbstractArray, idx) = copy(_u_view(u, idx))

@@ -54,7 +54,7 @@ function _extrapolate_left(A, t)
     elseif extrapolation_left == ExtrapolationType.Linear
         slope = _derivative(A, first(A.t), 1)
         u₁ = _first(A.u)
-        Δt = t - first(A.t)
+        Δt = _extrapolation_difference(A, t, first(A.t))
         @. u₁ + slope * Δt
     else
         _extrapolate_other(A, t, extrapolation_left)
@@ -72,7 +72,7 @@ function _extrapolate_right(A, t)
     elseif extrapolation_right == ExtrapolationType.Linear
         slope = _derivative(A, last(A.t), length(A.t))
         uₙ = _last(A.u)
-        Δt = t - last(A.t)
+        Δt = _extrapolation_difference(A, t, last(A.t))
         @. uₙ + slope * Δt
     else
         _extrapolate_other(A, t, extrapolation_right)
@@ -651,13 +651,13 @@ end
 
 function _interpolate(A::AkimaInterpolation{<:AbstractVector{<:Number}}, t::Number, iguess)
     idx = get_idx(A, t, iguess)
-    wj = t - A.t[idx]
+    wj = _widened_difference(t, A.t[idx])
     return @evalpoly wj A.u[idx] A.b[idx] A.c[idx] A.d[idx]
 end
 
 function _interpolate(A::AkimaInterpolation{<:AbstractArray}, t::Number, iguess)
     idx = get_idx(A, t, iguess)
-    wj = t - A.t[idx]
+    wj = _widened_difference(t, A.t[idx])
     uᵢ = _u_view(A.u, idx)
     bᵢ = _u_view(A.b, idx)
     cᵢ = _u_view(A.c, idx)
@@ -673,7 +673,7 @@ struct _AkimaEvaluator{Tu, Tt, Tb, Tc, Td}
     t::Tt
 end
 @inline function (e::_AkimaEvaluator)(idx::Integer, ttt)
-    @inbounds wj = ttt - e.t[idx]
+    @inbounds wj = _widened_difference(ttt, e.t[idx])
     return @inbounds @evalpoly wj e.u[idx] e.bv[idx] e.cv[idx] e.dv[idx]
 end
 
@@ -727,7 +727,7 @@ function _akima_eval_sorted!(
         u1 = @inbounds u[1]
         b1 = @inbounds bv[1]
         @inbounds while i <= m && tt[i] < t1
-            out[i] = u1 + b1 * (tt[i] - t1)
+            out[i] = u1 + b1 * _widened_difference(tt[i], t1)
             i += 1
         end
     else  # Extension
@@ -736,7 +736,7 @@ function _akima_eval_sorted!(
         c1 = @inbounds cv[1]
         d1 = @inbounds dv[1]
         @inbounds while i <= m && tt[i] < t1
-            wj = tt[i] - t1
+            wj = _widened_difference(tt[i], t1)
             out[i] = @evalpoly wj u1 b1 c1 d1
             i += 1
         end
@@ -766,7 +766,7 @@ function _akima_eval_sorted!(
         un = @inbounds u[n]
         bn = @inbounds bv[n]
         @inbounds while i <= m
-            out[i] = un + bn * (tt[i] - tn)
+            out[i] = un + bn * _widened_difference(tt[i], tn)
             i += 1
         end
     else  # Extension
@@ -776,7 +776,7 @@ function _akima_eval_sorted!(
         dn1 = @inbounds dv[n - 1]
         tn1 = @inbounds t[n - 1]
         @inbounds while i <= m
-            wj = tt[i] - tn1
+            wj = _widened_difference(tt[i], tn1)
             out[i] = @evalpoly wj un1 bn1 cn1 dn1
             i += 1
         end
@@ -1361,15 +1361,24 @@ function _interpolate(
         A::CubicHermiteSpline{<:AbstractArray}, t::Number, iguess
     )
     idx = get_idx(A, t, iguess)
-    Δt₀ = t - A.t[idx]
-    Δt₁ = t - A.t[idx + 1]
+    Δt₀ = _widened_difference(t, A.t[idx])
+    Δt₁ = _widened_difference(t, A.t[idx + 1])
     out = _u_view(A.u, idx) + Δt₀ * _u_view(A.du, idx)
     c₁, c₂ = get_parameters(A, idx)
-    out += Δt₀^2 * (c₁ + Δt₁ * c₂)
+    out += _hermite_square_product(Δt₀, c₁ + Δt₁ * c₂, x -> x^2)
     return out
 end
 
+@inline _hermite_square_product(dt, c, square) = square(dt) * c
+@inline _hermite_square_product(dt::FixedWidthInteger, c, square) = dt * (dt * c)
+
 @inline function _cubic_hermite_segment_eval(ttt, ti, tip1, ui, dui, c1, c2)
+    dt0 = _widened_difference(ttt, ti)
+    dt1 = _widened_difference(ttt, tip1)
+    return ui + dt0 * dui + _hermite_square_product(dt0, c1 + dt1 * c2, x -> x * x)
+end
+
+@inline function _cubic_hermite_native_segment_eval(ttt, ti, tip1, ui, dui, c1, c2)
     dt0 = ttt - ti
     dt1 = ttt - tip1
     return ui + dt0 * dui + dt0 * dt0 * (c1 + dt1 * c2)
@@ -1396,6 +1405,22 @@ end
 function _cubic_hermite_eval_sorted!(
         out::AbstractVector, A::CubicHermiteSpline{<:AbstractVector{<:Number}}, tt::AbstractVector
     )
+    if eltype(A.t) === Int && eltype(tt) === Int && !isempty(tt)
+        lo = min(first(A.t), first(tt))
+        hi = max(last(A.t), last(tt))
+        span, overflow = Base.Checked.sub_with_overflow(hi, lo)
+        # Both sequences are sorted, so this bounds every offset and its square.
+        if !overflow && span <= isqrt(typemax(Int))
+            return _cubic_hermite_eval_sorted!(out, A, tt, _cubic_hermite_native_segment_eval)
+        end
+    end
+    return _cubic_hermite_eval_sorted!(out, A, tt, _cubic_hermite_segment_eval)
+end
+
+function _cubic_hermite_eval_sorted!(
+        out::AbstractVector, A::CubicHermiteSpline{<:AbstractVector{<:Number}}, tt::AbstractVector,
+        evaluate_segment::F
+    ) where {F}
     u = A.u
     t = A.t
     du = A.du
@@ -1423,7 +1448,7 @@ function _cubic_hermite_eval_sorted!(
         u1 = @inbounds u[1]
         du1 = @inbounds du[1]
         @inbounds while i <= m && tt[i] < t1
-            out[i] = u1 + du1 * (tt[i] - t1)
+            out[i] = u1 + du1 * _widened_difference(tt[i], t1)
             i += 1
         end
     else  # Extension
@@ -1432,7 +1457,7 @@ function _cubic_hermite_eval_sorted!(
         tip1 = @inbounds t[2]
         c1, c2 = get_parameters(A, 1)
         @inbounds while i <= m && tt[i] < t1
-            out[i] = _cubic_hermite_segment_eval(tt[i], t1, tip1, ui, dui, c1, c2)
+            out[i] = evaluate_segment(tt[i], t1, tip1, ui, dui, c1, c2)
             i += 1
         end
     end
@@ -1458,7 +1483,7 @@ function _cubic_hermite_eval_sorted!(
                 j = i_first_interior + k - 1
                 ttt = tt[j]
                 c1, c2 = get_parameters(A, idx)
-                out[j] = _cubic_hermite_segment_eval(
+                out[j] = evaluate_segment(
                     ttt, t[idx], t[idx + 1], u[idx], du[idx], c1, c2
                 )
             end
@@ -1470,7 +1495,7 @@ function _cubic_hermite_eval_sorted!(
                         idx += 1
                     end
                     c1, c2 = get_parameters(A, idx)
-                    out[i_local] = _cubic_hermite_segment_eval(
+                    out[i_local] = evaluate_segment(
                         ttt, t[idx], t[idx + 1], u[idx], du[idx], c1, c2
                     )
                     i_local += 1
@@ -1495,7 +1520,7 @@ function _cubic_hermite_eval_sorted!(
         un = @inbounds u[n]
         dun = @inbounds du[n]
         @inbounds while i <= m
-            out[i] = un + dun * (tt[i] - tn)
+            out[i] = un + dun * _widened_difference(tt[i], tn)
             i += 1
         end
     else  # Extension
@@ -1504,7 +1529,7 @@ function _cubic_hermite_eval_sorted!(
         dui = @inbounds du[n - 1]
         c1, c2 = get_parameters(A, n - 1)
         @inbounds while i <= m
-            out[i] = _cubic_hermite_segment_eval(tt[i], ti, tn, ui, dui, c1, c2)
+            out[i] = evaluate_segment(tt[i], ti, tn, ui, dui, c1, c2)
             i += 1
         end
     end

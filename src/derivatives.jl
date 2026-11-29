@@ -35,6 +35,7 @@ DataInterpolations.derivative(A, 2.5)
 """
 function derivative(A, t, order = 1)
     (order ∉ (1, 2)) && throw(DerivativeNotFoundError())
+    order == 2 && (t = _second_derivative_query(A, t))
     if t < first(A.t)
         _extrapolate_derivative_left(A, t, order)
     elseif t > last(A.t)
@@ -50,6 +51,13 @@ function derivative(A, t, order = 1)
             end, -t
         ) # take derivative backwards in t to make it a left rather than right derivative
     end
+end
+
+_second_derivative_query(A, t) = t
+function _second_derivative_query(A::Union{AkimaInterpolation, CubicHermiteSpline}, t::FixedWidthInteger)
+    knot = first(A.t)
+    # The backwards ForwardDiff pass negates both the query and its perturbation.
+    return knot isa FixedWidthInteger ? _signed_widen(t) - _signed_widen(zero(knot)) : _signed_widen(t)
 end
 
 # Zero of the derivative's value type, shaped like one data point.
@@ -310,14 +318,14 @@ end
 function _derivative(A::AkimaInterpolation{<:AbstractVector{<:Number}}, t::Number, iguess)
     idx = get_idx(A, t, iguess; idx_shift = -1, side = :first)
     j = min(idx, length(A.c))  # for smooth derivative at A.t[end]
-    wj = t - A.t[idx]
+    wj = _widened_difference(t, A.t[idx])
     return @evalpoly wj A.b[idx] 2A.c[j] 3A.d[j]
 end
 
 function _derivative(A::AkimaInterpolation{<:AbstractArray}, t::Number, iguess)
     idx = get_idx(A, t, iguess; idx_shift = -1, side = :first)
     j = min(idx, length(A.t) - 1)  # for smooth derivative at A.t[end]
-    wj = t - A.t[idx]
+    wj = _widened_difference(t, A.t[idx])
     bᵢ = _u_view(A.b, idx)
     cⱼ = _u_view(A.c, j)
     dⱼ = _u_view(A.d, j)
@@ -532,8 +540,8 @@ function _derivative(
         A::CubicHermiteSpline{<:AbstractVector{<:Number}}, t::Number, iguess
     )
     idx = get_idx(A, t, iguess)
-    Δt₀ = t - A.t[idx]
-    Δt₁ = t - A.t[idx + 1]
+    Δt₀ = _widened_difference(t, A.t[idx])
+    Δt₁ = _widened_difference(t, A.t[idx + 1])
     out = A.du[idx]
     c₁, c₂ = get_parameters(A, idx)
     out += Δt₀ * (Δt₀ * c₂ + 2(c₁ + Δt₁ * c₂))
@@ -544,8 +552,8 @@ function _derivative(
         A::CubicHermiteSpline{<:AbstractArray}, t::Number, iguess
     )
     idx = get_idx(A, t, iguess)
-    Δt₀ = t - A.t[idx]
-    Δt₁ = t - A.t[idx + 1]
+    Δt₀ = _widened_difference(t, A.t[idx])
+    Δt₁ = _widened_difference(t, A.t[idx + 1])
     out = _u_view(A.du, idx)
     c₁, c₂ = get_parameters(A, idx)
     out = out + Δt₀ * (Δt₀ * c₂ + 2(c₁ + Δt₁ * c₂))

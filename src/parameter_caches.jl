@@ -237,14 +237,45 @@ function CubicHermiteParameterCache(du, u, t, cache_parameters)
     end
 end
 
-function cubic_hermite_spline_parameters(du, u, t, idx)
-    Δt = t[idx + 1] - t[idx]
+@inline function cubic_hermite_spline_parameters(du, u, t, idx)
+    t₀, t₁ = t[idx], t[idx + 1]
     u₀ = _u_view(u, idx)
     u₁ = _u_view(u, idx + 1)
     du₀ = _u_view(du, idx)
     du₁ = _u_view(du, idx + 1)
-    c₁ = (u₁ - u₀ - du₀ * Δt) / Δt^2
+    Δu = _widened_difference(u₁, u₀)
+    return _cubic_hermite_parameters(Δu, du₀, du₁, t₀, t₁)
+end
+
+@inline function _cubic_hermite_parameters(Δu, du₀, du₁, t₀, t₁)
+    Δt = t₁ - t₀
+    c₁ = (Δu - du₀ * Δt) / Δt^2
     c₂ = (du₁ - du₀ - 2c₁ * Δt) / Δt^2
+    return c₁, c₂
+end
+
+@inline function _cubic_hermite_parameters(Δu, du₀, du₁, t₀::Int, t₁::Int)
+    # Keep the common integer path in the native type through both divisions.
+    Δt, difference_overflow = Base.Checked.sub_with_overflow(t₁, t₀)
+    if !difference_overflow && 0 <= Δt <= isqrt(typemax(Int))
+        return _cubic_hermite_coefficients(Δu, du₀, du₁, Δt, Δt * Δt)
+    end
+    return _wide_integer_hermite_coefficients(Δu, du₀, du₁, t₀, t₁)
+end
+
+@inline function _cubic_hermite_parameters(Δu, du₀, du₁, t₀::FixedWidthInteger, t₁::FixedWidthInteger)
+    Δt = _widened_difference(t₁, t₀)
+    return _cubic_hermite_coefficients(Δu, du₀, du₁, Δt, _square_or_nothing(Δt))
+end
+
+@noinline function _wide_integer_hermite_coefficients(Δu, du₀, du₁, t₀, t₁)
+    Δt = _widened_difference(t₁, t₀)
+    return _cubic_hermite_coefficients(Δu, du₀, du₁, Δt, _square_or_nothing(Δt))
+end
+
+@inline function _cubic_hermite_coefficients(Δu, du₀, du₁, Δt, Δt²)
+    c₁ = _divide_by_square(Δu - du₀ * Δt, Δt, Δt²)
+    c₂ = _divide_by_square(du₁ - du₀ - 2c₁ * Δt, Δt, Δt²)
     return c₁, c₂
 end
 

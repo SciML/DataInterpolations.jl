@@ -106,6 +106,10 @@ A(1.5)
 """
 @enumx ExtrapolationType None Constant Linear Extension Periodic Reflective
 
+const FixedWidthInteger = Union{
+    Bool, Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128,
+}
+
 include("parameter_caches.jl")
 include("interpolation_caches.jl")
 include("interpolation_utils.jl")
@@ -248,7 +252,8 @@ _output_size(u::AbstractArray) = Base.front(size(u))
 export LinearInterpolation, QuadraticInterpolation, LagrangeInterpolation,
     AkimaInterpolation, ConstantInterpolation, SmoothedConstantInterpolation,
     QuadraticSpline, CubicSpline, BSplineInterpolation, BSplineApprox,
-    CubicHermiteSpline, PCHIPInterpolation, QuinticHermiteSpline,
+    CubicHermiteSpline, PCHIPInterpolation, MonotonicMakimaInterpolation,
+    QuinticHermiteSpline,
     SmoothArcLengthInterpolation, LinearInterpolationIntInv,
     ConstantInterpolationIntInv, ExtrapolationType
 export output_dim, output_size
