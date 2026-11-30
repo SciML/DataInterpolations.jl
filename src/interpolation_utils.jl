@@ -645,8 +645,8 @@ function du_monotonic_makima(u::AbstractVector{<:Number}, t)
         for i in 1:n
             sₗ = m[i + ifelse(i > 1, 1, 2)]
             sᵣ = m[i + ifelse(i < n, 2, 1)]
-            keep = (sign(_akima_primal(du[i])) == sign(_akima_primal(sₗ))) &
-                (sign(_akima_primal(du[i])) == sign(_akima_primal(sᵣ)))
+            keep = (sign(du[i]) == sign(sₗ)) &
+                (sign(du[i]) == sign(sᵣ))
             du[i] = ifelse(keep, du[i], zero(T))
         end
         # Square Fritsch–Carlson limiter, segment by segment from left to right: if
@@ -655,12 +655,12 @@ function du_monotonic_makima(u::AbstractVector{<:Number}, t)
         # inside the square.
         for k in 1:(n - 1)
             s = m[k + 2]
-            nonzero = _akima_primal(s) != 0
+            nonzero = s != 0
             dmax = max(abs(du[k]), abs(du[k + 1]))
             # Compare in slope units. Forming du/s can overflow even when the
             # limited slopes are tiny and representable, including after symbolic
             # substitution.
-            limit = nonzero & (_akima_primal(dmax) > 3 * abs(_akima_primal(s)))
+            limit = nonzero & (dmax > 3 * abs(s))
             dmax_safe = ifelse(limit, dmax, oneunit(dmax))
             s_safe = ifelse(nonzero, s, oneunit(s))
             dₗ = _makima_limited_slope(du[k], dmax_safe, s_safe)

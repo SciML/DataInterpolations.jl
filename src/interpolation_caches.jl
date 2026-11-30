@@ -292,8 +292,6 @@ It is a spline interpolation built from cubic polynomials. It forms a continuous
 Extrapolation extends the last cubic polynomial on each side.
 
 At zero primal weights, differentiation follows the unweighted fallback slope.
-Weight comparisons use primal values, preserving affine sample perturbations;
-general perturbations at a flat stencil need not be differentiable.
 
 # Arguments
 
@@ -369,15 +367,6 @@ struct AkimaInterpolation{
     end
 end
 
-# ForwardDiff orders equal primal values by their partials. Algorithmic branch
-# decisions use primal values, while the selected slope keeps its partials.
-_akima_primal(x::Union{Integer, AbstractFloat, Rational}) = x
-function _akima_primal(x)
-    magnitude = x / oneunit(x)
-    return typeof(magnitude) === typeof(x) ? x : _akima_primal(magnitude) * oneunit(x)
-end
-_akima_primal(x::ForwardDiff.Dual) = _akima_primal(ForwardDiff.value(x))
-
 # Abstractly declared samples may contain wider values than their first entry.
 function _akima_slope_type(u, t)
     U = isconcretetype(eltype(u)) ? eltype(u) : mapreduce(typeof, promote_type, u)
@@ -423,7 +412,7 @@ function _akima_slopes!(
                 w2 = abs(m[i + 1] - m[i])
             end
             w12 = w1 + w2
-            wmax = ifelse(_akima_primal(w12) > _akima_primal(wmax), w12, wmax)
+            wmax = ifelse(w12 > wmax, w12, wmax)
         end
         tol = oftype(one(T), 1.0e-9) * wmax
 
@@ -443,8 +432,8 @@ function _akima_slopes!(
             # `tol` the weighted slope; the band between blends the two linearly so `b` is
             # continuous in `u`. Scaling by `s = max(w1, w2)` keeps `w * m` finite.
             # `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries.
-            full = _akima_primal(w12) > _akima_primal(tol)
-            part = 2 * _akima_primal(w12) > _akima_primal(tol)
+            full = w12 > tol
+            part = 2 * w12 > tol
             s = ifelse(part, ifelse(w1 > w2, w1, w2), oneunit(w12))
             bw = (w1 / s * m[i + 1] + w2 / s * m[i + 2]) / ifelse(part, w12 / s, one(w12))
             denom = ifelse(part, tol, oneunit(tol))
@@ -1942,10 +1931,6 @@ References:
   - C. Moler, "Makima Piecewise Cubic Interpolation", [https://blogs.mathworks.com/cleve/2019/04/29/makima-piecewise-cubic-interpolation/](https://blogs.mathworks.com/cleve/2019/04/29/makima-piecewise-cubic-interpolation/).
 
 With 2 data points the interpolant is the straight line through them.
-
-At a flat stencil, differentiation uses the unweighted makima fallback. Sign and
-limiter decisions use primal values, preserving affine sample perturbations;
-general perturbations at the stencil need not be differentiable.
 
 # Arguments
 
