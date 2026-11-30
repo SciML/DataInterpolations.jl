@@ -251,10 +251,11 @@ function cubic_hermite_spline_parameters(du, u, t, idx)
     du₁ = _u_view(du, idx + 1)
     Δu = _wide_diff(u₁, u₀)
     Δdu = _wide_diff(du₁, du₀)
-    Δt² = Δt^2
-    # Keep the usual arithmetic order (and rounding) unless squaring the spacing
-    # can overflow. Integer knots take this path even after widening above.
-    divide_twice = t[idx] isa Integer && t[idx + 1] isa Integer
+    # Widened integer differences still need a guard when their square cannot
+    # fit. Preserve the usual division order for ordinary spacings.
+    divide_twice = Δt isa Integer && isbitstype(typeof(Δt)) &&
+        abs(Δt) > isqrt(typemax(typeof(Δt)))
+    Δt² = divide_twice ? one(Δt) : Δt^2
     divide_twice |= Δt isa AbstractFloat && isfinite(Δt) && !isfinite(Δt²)
     c₁ = if divide_twice
         ((Δu - du₀ * Δt) / Δt) / Δt
