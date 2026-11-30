@@ -237,14 +237,35 @@ function CubicHermiteParameterCache(du, u, t, cache_parameters)
     end
 end
 
+# Promote fixed-width integers before subtracting: promotion by the later division
+# is too late to prevent signed overflow or unsigned wraparound.
+_wide_diff(b, a) = b - a
+_wide_diff(b::Integer, a::Integer) = signed(widen(b)) - signed(widen(a))
+_wide_diff(b::AbstractArray, a::AbstractArray) = _wide_diff.(b, a)
+
 function cubic_hermite_spline_parameters(du, u, t, idx)
-    Δt = t[idx + 1] - t[idx]
+    Δt = _wide_diff(t[idx + 1], t[idx])
     u₀ = _u_view(u, idx)
     u₁ = _u_view(u, idx + 1)
     du₀ = _u_view(du, idx)
     du₁ = _u_view(du, idx + 1)
-    c₁ = (u₁ - u₀ - du₀ * Δt) / Δt^2
-    c₂ = (du₁ - du₀ - 2c₁ * Δt) / Δt^2
+    Δu = _wide_diff(u₁, u₀)
+    Δdu = _wide_diff(du₁, du₀)
+    Δt² = Δt^2
+    # Keep the usual arithmetic order (and rounding) unless squaring the spacing
+    # can overflow. Integer knots take this path even after widening above.
+    divide_twice = t[idx] isa Integer && t[idx + 1] isa Integer
+    divide_twice |= Δt isa AbstractFloat && isfinite(Δt) && !isfinite(Δt²)
+    c₁ = if divide_twice
+        ((Δu - du₀ * Δt) / Δt) / Δt
+    else
+        (Δu - du₀ * Δt) / Δt²
+    end
+    c₂ = if divide_twice
+        ((Δdu - 2c₁ * Δt) / Δt) / Δt
+    else
+        (Δdu - 2c₁ * Δt) / Δt²
+    end
     return c₁, c₂
 end
 
