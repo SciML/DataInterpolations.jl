@@ -541,16 +541,31 @@ function get_parameters(A::QuinticHermiteSpline, idx)
     end
 end
 
+# ForwardDiff quotient rules can square a denominator internally. Widen only
+# exceptional Dual arithmetic, including Dual values inside numeric unit wrappers.
+_pchip_wide_dual(x::Union{Integer, AbstractFloat, Rational}) = false
+function _pchip_wide_dual(x)
+    magnitude = x / oneunit(x)
+    return typeof(magnitude) === typeof(x) ? false : _pchip_wide_dual(magnitude)
+end
+function _pchip_wide_dual(x::ForwardDiff.Dual)
+    value = _akima_primal(x)
+    value isa BigFloat && return false
+    square = x * x
+    return !isfinite(square) || (iszero(_akima_primal(square)) && !iszero(value))
+end
+
 # The generic expressions also support symbolic scalars. Floating-point inputs
 # use the same expressions unless an intermediate overflows or underflows.
-_pchip_edge(h₁, h₂, δ₁, δ₂) = ((2 * h₁ + h₂) * δ₁ - h₁ * δ₂) / (h₁ + h₂)
-
-function _pchip_edge(h₁::Union{Integer, AbstractFloat}, h₂::Union{Integer, AbstractFloat}, δ₁::AbstractFloat, δ₂::AbstractFloat)
+function _pchip_edge(h₁, h₂, δ₁, δ₂)
     a = (2 * h₁ + h₂) * δ₁
     b = h₁ * δ₂
     numerator = a - b
     denominator = h₁ + h₂
     d = numerator / denominator
+    if any(_pchip_wide_dual, (h₁, h₂, δ₁, δ₂))
+        return oftype(d, _pchip_edge(_akima_big.((h₁, h₂, δ₁, δ₂))...))
+    end
     if (
             !(isfinite(a) && isfinite(b) && isfinite(numerator) && isfinite(denominator)) ||
                 (iszero(a) && !iszero(δ₁) && !iszero(h₁)) ||
@@ -573,15 +588,12 @@ end
 function _pchip_harmonic(h₁, h₂, δ₁, δ₂)
     w₁ = 2h₂ + h₁
     w₂ = h₂ + 2h₁
-    return (w₁ + w₂) / (w₁ / δ₁ + w₂ / δ₂)
-end
-
-function _pchip_harmonic(h₁::Union{Integer, AbstractFloat}, h₂::Union{Integer, AbstractFloat}, δ₁::AbstractFloat, δ₂::AbstractFloat)
-    w₁ = 2h₂ + h₁
-    w₂ = h₂ + 2h₁
     numerator = w₁ + w₂
     denominator = w₁ / δ₁ + w₂ / δ₂
     d = numerator / denominator
+    if any(_pchip_wide_dual, (h₁, h₂, δ₁, δ₂))
+        return oftype(d, _pchip_harmonic(_akima_big.((h₁, h₂, δ₁, δ₂))...))
+    end
     if (!(isfinite(numerator) && isfinite(denominator)) || iszero(denominator)) &&
             all(isfinite, (h₁, h₂, δ₁, δ₂)) &&
             h₁ > 0 && h₂ > 0 && !iszero(δ₁) && sign(δ₁) == sign(δ₂)

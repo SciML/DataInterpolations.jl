@@ -367,7 +367,11 @@ end
 
 # ForwardDiff orders equal primal values by their partials. Algorithmic branch
 # decisions use primal values, while the selected slope keeps its partials.
-_akima_primal(x) = x
+_akima_primal(x::Union{Integer, AbstractFloat, Rational}) = x
+function _akima_primal(x)
+    magnitude = x / oneunit(x)
+    return typeof(magnitude) === typeof(x) ? x : _akima_primal(magnitude) * oneunit(x)
+end
 _akima_primal(x::ForwardDiff.Dual) = _akima_primal(ForwardDiff.value(x))
 
 # Abstractly declared samples may contain wider values than their first entry.
@@ -375,6 +379,30 @@ function _akima_slope_type(u, t)
     U = isconcretetype(eltype(u)) ? eltype(u) : mapreduce(typeof, promote_type, u)
     V = isconcretetype(eltype(t)) ? eltype(t) : mapreduce(typeof, promote_type, t)
     return typeof(_wide_diff(oneunit(U), zero(U)) / _wide_diff(oneunit(V), zero(V)))
+end
+
+# Widen only exceptional stencils. A common native scale can erase small but
+# representable secants, so use a wider exponent range instead in numeric kernels.
+_akima_big(x) = x * BigFloat(1)
+_akima_big(x::AbstractFloat) = BigFloat(x)
+function _akima_big(x::ForwardDiff.Dual{Tag, V, N}) where {Tag, V, N}
+    return ForwardDiff.Dual{Tag}(
+        _akima_big(ForwardDiff.value(x)),
+        ntuple(i -> _akima_big(ForwardDiff.partials(x)[i]), Val(N))
+    )
+end
+
+@noinline function _akima_wide_slopes!(b::AbstractVector{T}, m, u, t, modified) where {T}
+    W = typeof(_akima_big(zero(T)))
+    W === T && return false
+    n = length(b)
+    bw, mw = Vector{W}(undef, n), Vector{W}(undef, n + 3)
+    _akima_slopes!(bw, mw, _akima_big.(u), _akima_big.(t), modified)
+    copyto!(b, bw)
+    # Retain the original secants for the limiter and coefficients.
+    m[1], m[2] = mw[1], mw[2]
+    m[n + 2], m[n + 3] = mw[n + 2], mw[n + 3]
+    return true
 end
 
 # These scalar operations stay opaque for symbolic samples: deciding that a
@@ -386,7 +414,9 @@ function _akima_scale(s)
         one(s / oneunit(s))
     end
 end
-_akima_scaled_secant(m, scale) = m / scale
+function _akima_scaled_secant(m, scale)
+    return isone(scale) ? m / scale : _akima_big(m) / _akima_big(scale)
+end
 
 # Keep the ordinary arithmetic order, but recover a convex combination when an
 # intermediate product or the sum of weights overflows. Registered as an opaque
@@ -428,7 +458,12 @@ function _akima_slopes!(
         end
         # Scale only the exceptional range; the ordinary path keeps its original
         # operation order and bits. This also protects the extrapolated secants.
-        scale = _akima_scale(maximum(abs, view(m, 3:(n + 1))))
+        raw_scale = maximum(abs, view(m, 3:(n + 1)))
+        if !isfinite(16 * raw_scale) && all(isfinite, u) && all(isfinite, t) &&
+                _akima_wide_slopes!(b, m, u, t, Val(modified))
+            return nothing
+        end
+        scale = _akima_scale(raw_scale)
         scaled = !isone(scale)
         if scaled
             for i in 3:(n + 1)
@@ -486,6 +521,30 @@ function _akima_slopes!(
     return nothing
 end
 
+# Guard coefficient arithmetic after substitution as well as during ordinary
+# construction; each operation remains scalar for all data layouts.
+function _akima_c(secant, b0, b1, dt)
+    c = (3 * secant - 2 * b0 - b1) / dt
+    if !isfinite(c)
+        scale = max(abs(secant), abs(b0), abs(b1))
+        safe = ifelse(iszero(_akima_primal(scale)), oneunit(scale), scale)
+        c = ((3 * (secant / safe) - 2 * (b0 / safe) - b1 / safe) / dt) * safe
+    end
+    return c
+end
+
+function _akima_d(secant, b0, b1, dt)
+    square, twice = _hermite_spacing_square(dt)
+    delta = b0 + b1 - 2 * secant
+    d = twice ? (delta / dt) / dt : delta / square
+    if !isfinite(d)
+        scale = max(abs(secant), abs(b0), abs(b1))
+        safe = ifelse(iszero(_akima_primal(scale)), oneunit(scale), scale)
+        d = (((b0 / safe + b1 / safe - 2 * (secant / safe)) / dt) / dt) * safe
+    end
+    return d
+end
+
 # In-place scalar kernel for computing the Akima / makima coefficients.
 function _akima_init!(
         b::AbstractVector{T}, c::AbstractVector{T}, d::AbstractVector{T},
@@ -502,14 +561,8 @@ function _akima_init!(
     @inbounds begin
         for i in 1:(n - 1)
             dt = _wide_diff(t[i + 1], t[i])
-            c[i] = (3 * m[i + 2] - 2 * b[i] - b[i + 1]) / dt
-            d[i] = (b[i] + b[i + 1] - 2 * m[i + 2]) / (dt * dt)
-            if !isfinite(c[i]) || !isfinite(d[i])
-                scale = max(abs(m[i + 2]), abs(b[i]), abs(b[i + 1]))
-                ms, bs, bn = m[i + 2] / scale, b[i] / scale, b[i + 1] / scale
-                c[i] = ifelse(iszero(scale), zero(T), ((3ms - 2bs - bn) / dt) * scale)
-                d[i] = ifelse(iszero(scale), zero(T), (((bs + bn - 2ms) / dt) / dt) * scale)
-            end
+            c[i] = _akima_c(m[i + 2], b[i], b[i + 1], dt)
+            d[i] = _akima_d(m[i + 2], b[i], b[i + 1], dt)
         end
     end
     return nothing

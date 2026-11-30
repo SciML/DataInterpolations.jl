@@ -59,6 +59,20 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
         end
     end
 
+    @testset "Wide exponent ranges and AD share the guards" begin
+        for cache in (false, true), shape in shapes
+            A = MonotonicMakimaInterpolation(shape([0.0, 1.0e-200, 4.0e307, 8.0e307]), [0.0, 1.0, 2.0, 3.0]; cache_parameters = cache)
+            @test scalar(A(0.5)) ≈ 1.25e-201
+            for ctor in (AkimaInterpolation, MonotonicMakimaInterpolation)
+                A = ctor(shape([0.0, 1.0e-200, 2.0e-200, 3.0e-200, 4.0e-200, 4.0e307, 8.0e307]), collect(0.0:6.0); cache_parameters = cache)
+                @test scalar(A(0.5)) ≈ 5.0e-201
+            end
+            f(a) = scalar(PCHIPInterpolation(shape(a .* [0.0, 8.0e307, 1.6e308]), [0.0, 1.0, 2.0]; cache_parameters = cache)(0.5))
+            @test f(1.0) ≈ 4.0e307
+            @test ForwardDiff.derivative(f, 1.0) ≈ 4.0e307
+        end
+    end
+
     @testset "Affine AD at degenerate weights" begin
         t = collect(1.0:6.0)
         for cache in (false, true), shape in shapes,
@@ -77,6 +91,20 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
             # A quadratic perturbation of affine data has sensitivity q^2.
             q(a) = scalar(ctor(shape(t .+ a .* t .^ 2), t; cache_parameters = cache)(2.25))
             @test ForwardDiff.derivative(q, 0.0) ≈ 5.0625
+        end
+    end
+
+    @testset "AD through dimensioned slopes" begin
+        t = collect(1.0:6.0)
+        for cache in (false, true), shape in shapes
+            f(a) = ustrip(
+                scalar(
+                    DataInterpolations.derivative(
+                        MonotonicMakimaInterpolation(shape((a .* t) .* u"m"), t .* u"s"; cache_parameters = cache), 3.0u"s"
+                    )
+                )
+            )
+            @test ForwardDiff.derivative(f, 0.0) ≈ 1.0
         end
     end
 
@@ -114,6 +142,12 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
         A = MonotonicMakimaInterpolation(collect(akima_samples), [0.0, 2.0, 4.0, 6.0]; cache_parameters = cache)
         value = Symbolics.substitute(A(1.0), Dict(akima_samples => [0.0, 1.5e308, 1.5e308, 1.5e308]); fold = Val(true))
         @test Symbolics.value(value) / 1.5e308 ≈ 0.6625
+    end
+
+    for cache in (false, true), (modified, expected) in ((false, 5.5e307), (true, 5.3e307))
+        A = AkimaInterpolation(collect(akima_samples), [0.0, 1.0, 2.0, 3.0]; modified, cache_parameters = cache)
+        value = Symbolics.substitute(A(0.5), Dict(akima_samples => [0.0, 8.0e307, 8.0e307, 8.0e307]); fold = Val(true))
+        @test Symbolics.value(value) ≈ expected
     end
 
     @variables pchip_samples[1:3]
