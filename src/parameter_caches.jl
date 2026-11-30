@@ -317,8 +317,8 @@ function cubic_hermite_spline_parameters(du, u, t, idx)
     u₁ = _u_view(u, idx + 1)
     du₀ = _u_view(du, idx)
     du₁ = _u_view(du, idx + 1)
-    c₁ = (_wide_diff.(u₁, u₀) - du₀ * Δt) / Δt^2
-    c₂ = (_wide_diff.(du₁, du₀) - 2c₁ * Δt) / Δt^2
+    c₁ = (_wide_diff(u₁, u₀) - du₀ * Δt) / Δt^2
+    c₂ = (_wide_diff(du₁, du₀) - 2c₁ * Δt) / Δt^2
     return c₁, c₂
 end
 

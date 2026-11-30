@@ -10,8 +10,9 @@ using Test, DataInterpolations, ForwardDiff, Unitful
                 (u, t; kwargs...) -> AkimaInterpolation(u, t; modified = true, kwargs...),
                 MonotonicMakimaInterpolation,
             )
-            for u in (UInt8[3, 2], Int8[-100, 100], Float16[0, 40000])
-                A = ctor(shape(u), [0, 1]; cache_parameters = cache)
+            for u in (UInt8[3, 2], Int8[-100, 100], Float16[0, 40000]),
+                    knots in ([0, 1], Float16[0, 1])
+                A = ctor(shape(u), knots; cache_parameters = cache)
                 @test scalar(A(0)) == first(u)
                 @test scalar(A(1)) == last(u)
                 @test scalar(A(0.5)) ≈ (Float64(first(u)) + Float64(last(u))) / 2
@@ -52,5 +53,4 @@ using Test, DataInterpolations, ForwardDiff, Unitful
             @test A(0.5) ≈ BigFloat[0.5, big"5e399"]
         end
     end
-
 end

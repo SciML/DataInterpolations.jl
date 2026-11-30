@@ -619,7 +619,6 @@ function du_PCHIP(u::AbstractVector{<:Number}, t)
 end
 
 # Keep the ordinary limiter's rounding while protecting a ratio that overflows.
-# Opaque symbolic registration defers this choice until numeric substitution.
 function _makima_limited_slope(d, dmax, s)
     ratio = dmax / abs(s)
     return if isfinite(ratio)
