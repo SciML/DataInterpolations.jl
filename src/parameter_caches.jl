@@ -312,7 +312,7 @@ _wide_diff(b::AbstractArray, a::AbstractArray) = _wide_diff.(b, a)
 
 function cubic_hermite_spline_parameters(du, u, t, idx)
     Δt = _wide_diff(t[idx + 1], t[idx])
-    Δt = Δt isa Integer ? float(widen(Δt)) : Δt
+    Δt = Δt isa Integer ? float(Δt) : Δt
     u₀ = _u_view(u, idx)
     u₁ = _u_view(u, idx + 1)
     du₀ = _u_view(du, idx)

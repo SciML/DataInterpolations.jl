@@ -445,7 +445,7 @@ function _akima_slopes!(
             # `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries.
             full = _akima_primal(w12) > _akima_primal(tol)
             part = 2 * _akima_primal(w12) > _akima_primal(tol)
-            s = ifelse(part, ifelse(w1 > w2, w1, w2), one(w12))
+            s = ifelse(part, ifelse(w1 > w2, w1, w2), oneunit(w12))
             bw = (w1 / s * m[i + 1] + w2 / s * m[i + 2]) / ifelse(part, w12 / s, one(w12))
             denom = ifelse(part, tol, oneunit(tol))
             λ = 2 * w12 / denom - 1
@@ -471,7 +471,7 @@ function _akima_init!(
     @inbounds begin
         for i in 1:(n - 1)
             dt = _wide_diff(t[i + 1], t[i])
-            dt = dt isa Integer ? float(widen(dt)) : dt
+            dt = dt isa Integer ? float(dt) : dt
             c[i] = (3 * m[i + 2] - 2 * b[i] - b[i + 1]) / dt
             d[i] = (b[i] + b[i + 1] - 2 * m[i + 2]) / (dt * dt)
         end

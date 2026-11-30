@@ -18,7 +18,6 @@ const DATAINTERPOLATIONS_INTERNALS = (
     :ExtrapolationError, :IntegralNotFoundError, :_interpolate, :check_min_length,
     :check_no_duplicate_t, :derivative, :get_idx, :get_show, :integral, :munge_data,
     :to_plottable, :warn_if_ill_conditioned,
-
 )
 
 run_qa(
