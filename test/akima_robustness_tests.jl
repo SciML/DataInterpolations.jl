@@ -5,9 +5,11 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
     scalar(x::Number) = x
     scalar(x) = only(x)
     for cache in (false, true), shape in shapes
-        for ctor in (AkimaInterpolation,
+        for ctor in (
+                AkimaInterpolation,
                 (u, t; kwargs...) -> AkimaInterpolation(u, t; modified = true, kwargs...),
-                MonotonicMakimaInterpolation)
+                MonotonicMakimaInterpolation,
+            )
             for u in (UInt8[3, 2], Int8[-100, 100], Float16[0, 40000])
                 A = ctor(shape(u), [0, 1]; cache_parameters = cache)
                 @test scalar(A(0)) == first(u)
@@ -19,8 +21,10 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
             A = ctor(shape(UInt8[250, 130, 10]), [0, 1, 2]; cache_parameters = cache)
             @test scalar(A(0.5)) ≈ 190
             @test scalar(A(1.5)) ≈ 70
-            A = ctor(shape(BigFloat[1, 3]), BigFloat[0, 3];
-                cache_parameters = cache, extrapolation = ExtrapolationType.Extension)
+            A = ctor(
+                shape(BigFloat[1, 3]), BigFloat[0, 3];
+                cache_parameters = cache, extrapolation = ExtrapolationType.Extension
+            )
             @test scalar(A(big"1.5")) ≈ 2
             @test scalar(DataInterpolations.derivative(A, big"1.5")) ≈ BigFloat(2) / 3
             @test scalar(A(big"-3")) ≈ -1
@@ -54,15 +58,15 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
     @variables akima_samples[1:4]
     for cache in (false, true)
         A = MonotonicMakimaInterpolation(collect(akima_samples), [0.0, 1.0, 2.0, 3.0]; cache_parameters = cache)
-        value = Symbolics.substitute(A(0.5), Dict(akima_samples => [0.0, 1e-200, 1e200, 2e200]); fold = Val(true))
+        value = Symbolics.substitute(A(0.5), Dict(akima_samples => [0.0, 1.0e-200, 1.0e200, 2.0e200]); fold = Val(true))
         @test Symbolics.value(value) ≈ 1.25e-201
     end
     @variables pchip_samples[1:3]
     for cache in (false, true)
         P = PCHIPInterpolation(collect(pchip_samples), [0.0, 1.0, 2.0]; cache_parameters = cache)
         # Affine data with finite slopes but overflowing unscaled endpoint products.
-        value = Symbolics.substitute(P(0.5), Dict(pchip_samples => [0.0, 8e307, 1.6e308]); fold = Val(true))
-        @test Symbolics.value(value) ≈ 4e307
+        value = Symbolics.substitute(P(0.5), Dict(pchip_samples => [0.0, 8.0e307, 1.6e308]); fold = Val(true))
+        @test Symbolics.value(value) ≈ 4.0e307
     end
 
 end

@@ -551,16 +551,20 @@ function _pchip_edge(h₁::Union{Integer, AbstractFloat}, h₂::Union{Integer, A
     numerator = a - b
     denominator = h₁ + h₂
     d = numerator / denominator
-    if (!(isfinite(a) && isfinite(b) && isfinite(numerator) && isfinite(denominator)) ||
-            (iszero(a) && !iszero(δ₁) && !iszero(h₁)) ||
-            (iszero(b) && !iszero(δ₂) && !iszero(h₁))) &&
+    if (
+            !(isfinite(a) && isfinite(b) && isfinite(numerator) && isfinite(denominator)) ||
+                (iszero(a) && !iszero(δ₁) && !iszero(h₁)) ||
+                (iszero(b) && !iszero(δ₂) && !iszero(h₁))
+        ) &&
             all(isfinite, (h₁, h₂, δ₁, δ₂))
         hscale = max(abs(h₁), abs(h₂))
         δscale = max(abs(δ₁), abs(δ₂))
         if !iszero(hscale) && !iszero(δscale)
             h₁, h₂ = h₁ / hscale, h₂ / hscale
-            d = (((2 * h₁ + h₂) * (δ₁ / δscale) - h₁ * (δ₂ / δscale)) /
-                (h₁ + h₂)) * δscale
+            d = (
+                ((2 * h₁ + h₂) * (δ₁ / δscale) - h₁ * (δ₂ / δscale)) /
+                    (h₁ + h₂)
+            ) * δscale
         end
     end
     return d
