@@ -247,3 +247,10 @@ end
     # `dir_1`, `dir_2`, the augmented tangent curve, ...), which Zygote's reverse-mode AD
     # cannot trace through ("Mutating arrays is not supported").
 end
+
+@testset "Hermite scalar spacing gradients" begin
+    # At these knots the curve is x^2/4. Differentiating the Hermite basis with
+    # fixed endpoint values and slopes gives the two knot sensitivities below.
+    f(tt) = CubicHermiteSpline([0.0, 1.0], [0.0, 1.0], tt)(0.5)
+    @test only(Zygote.gradient(f, [0.0, 2.0])) ≈ [-0.140625, -0.109375]
+end

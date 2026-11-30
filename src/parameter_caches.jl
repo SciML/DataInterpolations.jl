@@ -296,8 +296,8 @@ function cubic_hermite_spline_parameters(du, u, t, idx)
     u1 = _u_view(u, idx + 1)
     b0 = _u_view(du, idx)
     b1 = _u_view(du, idx + 1)
-    c1 = _hermite_c1.(u0, u1, b0, Ref(dt))
-    c2 = _hermite_c2.(u0, u1, b0, b1, c1, Ref(dt))
+    c1 = _hermite_c1.(u0, u1, b0, dt)
+    c2 = _hermite_c2.(u0, u1, b0, b1, c1, dt)
     return c1, c2
 end
 
