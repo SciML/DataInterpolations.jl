@@ -361,6 +361,29 @@ struct AkimaInterpolation{
     end
 end
 
+# Abstractly declared samples may contain wider values than their first entry.
+function _akima_slope_type(u, t)
+    U = isconcretetype(eltype(u)) ? eltype(u) : mapreduce(typeof, promote_type, u)
+    V = isconcretetype(eltype(t)) ? eltype(t) : mapreduce(typeof, promote_type, t)
+    return typeof(_wide_diff(oneunit(U), zero(U)) / _wide_diff(oneunit(V), zero(V)))
+end
+
+# Keep the ordinary arithmetic order, but recover a convex combination when an
+# intermediate product or the sum of weights overflows. Registered as an opaque
+# symbolic operation so substitution uses the same guarded numeric calculation.
+function _akima_weighted_slope(w1, w2, a, b)
+    s = ifelse(w1 > w2, w1, w2)
+    active = s != 0
+    safe = ifelse(active, s, oneunit(s))
+    result = (w1 / safe * a + w2 / safe * b) /
+        ifelse(active, (w1 + w2) / safe, one(s))
+    if !isfinite(result) || !isfinite(w1 + w2)
+        p, q = w1 / safe, w2 / safe
+        result = (p / (p + q)) * a + (q / (p + q)) * b
+    end
+    return result
+end
+
 # In-place scalar kernel for the Akima / makima knot slopes `b` (length n).
 # `m` is a length-(n+3) buffer that is filled with the padded divided differences:
 # `m[k + 2]` is the secant of segment `k` (k = 1, ..., n - 1), and `m[1:2]`,
@@ -374,18 +397,28 @@ function _akima_slopes!(
     n = length(u)
     @inbounds begin
         for i in 1:(n - 1)
-            m[i + 2] = (u[i + 1] - u[i]) / (t[i + 1] - t[i])
+            m[i + 2] = _wide_diff(u[i + 1], u[i]) / _wide_diff(t[i + 1], t[i])
         end
         if n == 2
             # A single secant: its linear extrapolation is the secant itself, which
             # makes both knot slopes equal to it (a straight line).
             m[1] = m[2] = m[4] = m[5] = m[3]
-        else
-            m[2] = 2 * m[3] - m[4]
-            m[1] = 2 * m[2] - m[3]
-            m[n + 2] = 2 * m[n + 1] - m[n]
-            m[n + 3] = 2 * m[n + 2] - m[n + 1]
+            b[1] = b[2] = m[3]
+            return nothing
         end
+        # Scale only the exceptional range; the ordinary path keeps its original
+        # operation order and bits. This also protects the extrapolated secants.
+        scale = maximum(abs, view(m, 3:(n + 1)))
+        scaled = !isfinite(16 * scale)
+        if scaled
+            for i in 3:(n + 1)
+                m[i] /= scale
+            end
+        end
+        m[2] = 2 * m[3] - m[4]
+        m[1] = 2 * m[2] - m[3]
+        m[n + 2] = 2 * m[n + 1] - m[n]
+        m[n + 3] = 2 * m[n + 2] - m[n + 1]
 
         # First pass: maximum weight, used as the small-weight cutoff
         wmax = zero(T)
@@ -420,10 +453,14 @@ function _akima_slopes!(
             # `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries.
             full = w12 > tol
             part = 2 * w12 > tol
-            s = ifelse(part, ifelse(w1 > w2, w1, w2), oneunit(w12))
-            bw = (w1 / s * m[i + 1] + w2 / s * m[i + 2]) / ifelse(part, w12 / s, one(w12))
-            λ = 2 * w12 / ifelse(part, tol, oneunit(tol)) - 1
+            bw = _akima_weighted_slope(w1, w2, m[i + 1], m[i + 2])
+            denom = ifelse(part, tol, oneunit(tol))
+            λ = ifelse(isfinite(2 * w12), 2 * w12 / denom - 1, 2 * (w12 / denom) - 1)
             b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
+        end
+        if scaled
+            b .*= scale
+            m .*= scale
         end
     end
     return nothing
@@ -437,11 +474,22 @@ function _akima_init!(
     n = length(u)
     m = Vector{T}(undef, n + 3)
     _akima_slopes!(b, m, u, t, Val(modified))
+    if n == 2
+        fill!(c, zero(T))
+        fill!(d, zero(T))
+        return nothing
+    end
     @inbounds begin
         for i in 1:(n - 1)
-            dt = t[i + 1] - t[i]
+            dt = _wide_diff(t[i + 1], t[i])
             c[i] = (3 * m[i + 2] - 2 * b[i] - b[i + 1]) / dt
             d[i] = (b[i] + b[i + 1] - 2 * m[i + 2]) / (dt * dt)
+            if !isfinite(c[i]) || !isfinite(d[i])
+                scale = max(abs(m[i + 2]), abs(b[i]), abs(b[i + 1]))
+                ms, bs, bn = m[i + 2] / scale, b[i] / scale, b[i + 1] / scale
+                c[i] = ifelse(iszero(scale), zero(T), ((3ms - 2bs - bn) / dt) * scale)
+                d[i] = ifelse(iszero(scale), zero(T), (((bs + bn - 2ms) / dt) / dt) * scale)
+            end
         end
     end
     return nothing
@@ -464,7 +512,7 @@ function AkimaInterpolation(
     check_min_length(AkimaInterpolation, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
-    T = eltype(u)
+    T = _akima_slope_type(u, t)
     b = Vector{T}(undef, n)
     c = Vector{T}(undef, n - 1)
     d = Vector{T}(undef, n - 1)
@@ -503,9 +551,10 @@ function AkimaInterpolation(
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
     dims = size(u)[1:(end - 1)]
-    b = Array{T}(undef, dims..., n)
-    c = Array{T}(undef, dims..., n - 1)
-    d = Array{T}(undef, dims..., n - 1)
+    S = _akima_slope_type(u, t)
+    b = Array{S}(undef, dims..., n)
+    c = Array{S}(undef, dims..., n - 1)
+    d = Array{S}(undef, dims..., n - 1)
     u_flat = reshape(u, :, n)
     b_flat = reshape(b, :, n)
     c_flat = reshape(c, :, n - 1)
@@ -546,14 +595,15 @@ function AkimaInterpolation(
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
     dim = length(u[1])
-    b = [Vector{T}(undef, dim) for _ in 1:n]
-    c = [Vector{T}(undef, dim) for _ in 1:(n - 1)]
-    d = [Vector{T}(undef, dim) for _ in 1:(n - 1)]
+    S = _akima_slope_type(Iterators.flatten(u), t)
+    b = [Vector{S}(undef, dim) for _ in 1:n]
+    c = [Vector{S}(undef, dim) for _ in 1:(n - 1)]
+    d = [Vector{S}(undef, dim) for _ in 1:(n - 1)]
     for j in 1:dim
         u_j = [u_[j] for u_ in u]
-        b_j = Vector{T}(undef, n)
-        c_j = Vector{T}(undef, n - 1)
-        d_j = Vector{T}(undef, n - 1)
+        b_j = Vector{S}(undef, n)
+        c_j = Vector{S}(undef, n - 1)
+        d_j = Vector{S}(undef, n - 1)
         _akima_init!(b_j, c_j, d_j, u_j, t, Val(modified))
         for i in 1:n
             b[i][j] = b_j[i]
@@ -1922,9 +1972,9 @@ With 2 data points the interpolant is the straight line through them.
   - `extrapolation_right`: The extrapolation type applied right of the data. See `extrapolation` for
     the possible options. This keyword is ignored if `extrapolation != ExtrapolationType.None`.
   - `cache_parameters`: precompute parameters at initialization for faster interpolation computations. Note: if activated, `u` and `t` should not be modified. Defaults to `false`.
-  - `search_properties`: a pre-built `FindFirstFunctions.SearchProperties` for `t`, used
-    to skip the construction-time knot probe or override its result (e.g. built with
-    `is_uniform = true`). Defaults to `nothing`, which probes `t` automatically.
+  - `search_properties`: a pre-built `FindFirstFunctions.SearchProperties` for `t`,
+    overriding the detected properties (e.g. built with `is_uniform = true`).
+    Defaults to `nothing`.
 
 # Examples
 

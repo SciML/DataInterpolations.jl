@@ -646,12 +646,23 @@ function du_PCHIP(u::AbstractVector{<:Number}, t)
     return _du.(eachindex(t))
 end
 
+# Keep the ordinary limiter's rounding while protecting a ratio that overflows.
+# Opaque symbolic registration defers this choice until numeric substitution.
+function _makima_limited_slope(d, dmax, s)
+    ratio = dmax / abs(s)
+    return if isfinite(ratio)
+        (3 / ratio) * d
+    else
+        (d / dmax) * (3 * abs(s))
+    end
+end
+
 # Knot slopes of `MonotonicMakimaInterpolation`: makima slopes, followed by a sign pass
 # and the square Fritsch–Carlson limiter. See the docstring of
 # `MonotonicMakimaInterpolation` for the precise algorithm.
 function du_monotonic_makima(u::AbstractVector{<:Number}, t)
     n = length(t)
-    T = typeof(oneunit(eltype(u)) / oneunit(eltype(t)))
+    T = _akima_slope_type(u, t)
     du = Vector{T}(undef, n)
     # `m[k + 2]` is the secant of segment `k`, see `_akima_slopes!`.
     m = Vector{T}(undef, n + 3)
@@ -673,22 +684,15 @@ function du_monotonic_makima(u::AbstractVector{<:Number}, t)
         for k in 1:(n - 1)
             s = m[k + 2]
             nonzero = s != 0
-            s_safe = ifelse(nonzero, s, oneunit(s))
-            α = du[k] / s_safe
-            β = du[k + 1] / s_safe
-            αβ_max = ifelse(α > β, α, β)
-            limit = nonzero & (αβ_max > 3)
-            # One factor `r = 3 / max(α, β)` for both end slopes; the larger scaled slope
-            # is then `3s` up to rounding (a few ulps), not exactly `3s`. Since `r ≤ 1`, a
-            # scaled slope never grows.
-            r = 3 / ifelse(limit, αβ_max, one(αβ_max))
-            # If a slope/secant ratio overflowed, normalize by the dominant slope
-            # first; the common multiplier `r` would otherwise be exactly zero.
             dmax = max(abs(du[k]), abs(du[k + 1]))
+            # Compare in slope units. Forming du/s can overflow even when the
+            # limited slopes are tiny and representable, including after symbolic
+            # substitution.
+            limit = nonzero & (dmax > 3 * abs(s))
             dmax_safe = ifelse(limit, dmax, oneunit(dmax))
-            overflow = !isfinite(αβ_max)
-            dₗ = ifelse(overflow, (du[k] / dmax_safe) * (3 * abs(s)), r * du[k])
-            dᵣ = ifelse(overflow, (du[k + 1] / dmax_safe) * (3 * abs(s)), r * du[k + 1])
+            s_safe = ifelse(nonzero, s, oneunit(s))
+            dₗ = _makima_limited_slope(du[k], dmax_safe, s_safe)
+            dᵣ = _makima_limited_slope(du[k + 1], dmax_safe, s_safe)
             du[k] = ifelse(limit, dₗ, du[k])
             du[k + 1] = ifelse(limit, dᵣ, du[k + 1])
         end

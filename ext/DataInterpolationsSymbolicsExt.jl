@@ -1,9 +1,15 @@
 module DataInterpolationsSymbolicsExt
 
 using DataInterpolations: AbstractInterpolation
-import DataInterpolations: derivative
+import DataInterpolations: derivative, _akima_weighted_slope, _makima_limited_slope,
+    _pchip_edge, _pchip_harmonic
 using Symbolics: Symbolics, Num, unwrap, SymbolicUtils,
     @register_derivative, @register_symbolic
+
+@register_symbolic _akima_weighted_slope(w1, w2, a, b)
+@register_symbolic _makima_limited_slope(d, dmax, s)
+@register_symbolic _pchip_edge(h1, h2, d1, d2)
+@register_symbolic _pchip_harmonic(h1, h2, d1, d2)
 
 @register_symbolic (interp::AbstractInterpolation)(t)
 Base.nameof(interp::AbstractInterpolation) = :Interpolation
