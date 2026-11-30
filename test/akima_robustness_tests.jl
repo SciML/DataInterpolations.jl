@@ -43,6 +43,27 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
         @test scalar(Au(0.5u"s")) ≈ 0.00625u"m"
     end
 
+    @testset "Affine AD at degenerate weights" begin
+        t = collect(1.0:6.0)
+        for cache in (false, true), shape in shapes,
+                ctor in (
+                    AkimaInterpolation,
+                    (u, t; kwargs...) -> AkimaInterpolation(u, t; modified = true, kwargs...),
+                    MonotonicMakimaInterpolation,
+                )
+            f(a) = scalar(
+                DataInterpolations.derivative(
+                    ctor(shape(a .* t), t; cache_parameters = cache), 3.0
+                )
+            )
+            @test f(0.25) ≈ 0.25
+            @test ForwardDiff.derivative(f, 0.0) ≈ 1.0
+            # A quadratic perturbation of affine data has sensitivity q^2.
+            q(a) = scalar(ctor(shape(t .+ a .* t .^ 2), t; cache_parameters = cache)(2.25))
+            @test ForwardDiff.derivative(q, 0.0) ≈ 5.0625
+        end
+    end
+
     @testset "Abstract arrays preserve actual sample precision" begin
         matrix = AbstractFloat[0 1 2; 0 big"1e400" big"2e400"]
         nested = [AbstractFloat[matrix[:, i]...] for i in axes(matrix, 2)]

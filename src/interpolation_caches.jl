@@ -287,6 +287,10 @@ end
 It is a spline interpolation built from cubic polynomials. It forms a continuously differentiable function. For more details, refer: [https://en.wikipedia.org/wiki/Akima_spline](https://en.wikipedia.org/wiki/Akima_spline).
 Extrapolation extends the last cubic polynomial on each side.
 
+At zero primal weights, differentiation follows the unweighted fallback slope.
+Weight comparisons use primal values, preserving affine sample perturbations;
+general perturbations at a flat stencil need not be differentiable.
+
 # Arguments
 
   - `u`: data points.
@@ -361,6 +365,11 @@ struct AkimaInterpolation{
     end
 end
 
+# ForwardDiff orders equal primal values by their partials. Algorithmic branch
+# decisions use primal values, while the selected slope keeps its partials.
+_akima_primal(x) = x
+_akima_primal(x::ForwardDiff.Dual) = _akima_primal(ForwardDiff.value(x))
+
 # Abstractly declared samples may contain wider values than their first entry.
 function _akima_slope_type(u, t)
     U = isconcretetype(eltype(u)) ? eltype(u) : mapreduce(typeof, promote_type, u)
@@ -383,8 +392,8 @@ _akima_scaled_secant(m, scale) = m / scale
 # intermediate product or the sum of weights overflows. Registered as an opaque
 # symbolic operation so substitution uses the same guarded numeric calculation.
 function _akima_weighted_slope(w1, w2, a, b)
-    s = ifelse(w1 > w2, w1, w2)
-    active = s != 0
+    s = ifelse(_akima_primal(w1) > _akima_primal(w2), w1, w2)
+    active = _akima_primal(s) != 0
     safe = ifelse(active, s, oneunit(s))
     result = (w1 / safe * a + w2 / safe * b) /
         ifelse(active, (w1 + w2) / safe, one(s))
@@ -442,7 +451,7 @@ function _akima_slopes!(
                 w2 = abs(m[i + 1] - m[i])
             end
             w12 = w1 + w2
-            wmax = ifelse(w12 > wmax, w12, wmax)
+            wmax = ifelse(_akima_primal(w12) > _akima_primal(wmax), w12, wmax)
         end
         tol = oftype(one(T), 1.0e-9) * wmax
 
@@ -462,8 +471,8 @@ function _akima_slopes!(
             # `tol` the weighted slope; the band between blends the two linearly so `b` is
             # continuous in `u`. Scaling by `s = max(w1, w2)` keeps `w * m` finite.
             # `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries.
-            full = w12 > tol
-            part = 2 * w12 > tol
+            full = _akima_primal(w12) > _akima_primal(tol)
+            part = 2 * _akima_primal(w12) > _akima_primal(tol)
             bw = _akima_weighted_slope(w1, w2, m[i + 1], m[i + 2])
             denom = ifelse(part, tol, oneunit(tol))
             λ = ifelse(isfinite(2 * w12), 2 * w12 / denom - 1, 2 * (w12 / denom) - 1)
@@ -1967,6 +1976,10 @@ References:
   - C. Moler, "Makima Piecewise Cubic Interpolation", [https://blogs.mathworks.com/cleve/2019/04/29/makima-piecewise-cubic-interpolation/](https://blogs.mathworks.com/cleve/2019/04/29/makima-piecewise-cubic-interpolation/).
 
 With 2 data points the interpolant is the straight line through them.
+
+At a flat stencil, differentiation uses the unweighted makima fallback. Sign and
+limiter decisions use primal values, preserving affine sample perturbations;
+general perturbations at the stencil need not be differentiable.
 
 # Arguments
 
