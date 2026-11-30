@@ -541,83 +541,16 @@ function get_parameters(A::QuinticHermiteSpline, idx)
     end
 end
 
-# ForwardDiff quotient rules can square a denominator internally. Widen only
-# exceptional Dual arithmetic, including Dual values inside numeric unit wrappers.
-_pchip_wide_dual(x::Union{Integer, AbstractFloat, Rational}) = false
-function _pchip_wide_dual(x)
-    magnitude = x / oneunit(x)
-    return typeof(magnitude) === typeof(x) ? false : _pchip_wide_dual(magnitude)
-end
-function _pchip_wide_dual(x::ForwardDiff.Dual)
-    value = _akima_primal(x)
-    value isa BigFloat && return false
-    square = x * x
-    return !isfinite(square) || (iszero(_akima_primal(square)) && !iszero(value))
-end
-
-# The generic expressions also support symbolic scalars. Floating-point inputs
-# use the same expressions unless an intermediate overflows or underflows.
-function _pchip_edge(h₁, h₂, δ₁, δ₂)
-    a = (2 * h₁ + h₂) * δ₁
-    b = h₁ * δ₂
-    numerator = a - b
-    denominator = h₁ + h₂
-    d = numerator / denominator
-    if any(_pchip_wide_dual, (h₁, h₂, δ₁, δ₂))
-        return oftype(d, _pchip_edge(_akima_big.((h₁, h₂, δ₁, δ₂))...))
-    end
-    if (
-            !(isfinite(a) && isfinite(b) && isfinite(numerator) && isfinite(denominator)) ||
-                (iszero(a) && !iszero(δ₁) && !iszero(h₁)) ||
-                (iszero(b) && !iszero(δ₂) && !iszero(h₁))
-        ) &&
-            all(isfinite, (h₁, h₂, δ₁, δ₂))
-        hscale = max(abs(h₁), abs(h₂))
-        δscale = max(abs(δ₁), abs(δ₂))
-        if !iszero(hscale) && !iszero(δscale)
-            h₁, h₂ = h₁ / hscale, h₂ / hscale
-            d = (
-                ((2 * h₁ + h₂) * (δ₁ / δscale) - h₁ * (δ₂ / δscale)) /
-                    (h₁ + h₂)
-            ) * δscale
-        end
-    end
-    return d
-end
-
-function _pchip_harmonic(h₁, h₂, δ₁, δ₂)
-    w₁ = 2h₂ + h₁
-    w₂ = h₂ + 2h₁
-    numerator = w₁ + w₂
-    denominator = w₁ / δ₁ + w₂ / δ₂
-    d = numerator / denominator
-    if any(_pchip_wide_dual, (h₁, h₂, δ₁, δ₂))
-        return oftype(d, _pchip_harmonic(_akima_big.((h₁, h₂, δ₁, δ₂))...))
-    end
-    if (!(isfinite(numerator) && isfinite(denominator)) || iszero(denominator)) &&
-            all(isfinite, (h₁, h₂, δ₁, δ₂)) &&
-            h₁ > 0 && h₂ > 0 && !iszero(δ₁) && sign(δ₁) == sign(δ₂)
-        hscale = max(h₁, h₂)
-        h₁, h₂ = h₁ / hscale, h₂ / hscale
-        w₁ = 2h₂ + h₁
-        w₂ = h₂ + 2h₁
-        weight = w₁ / (w₁ + w₂)
-        δscale = min(abs(δ₁), abs(δ₂))
-        d = δscale / (weight * (δscale / δ₁) + (1 - weight) * (δscale / δ₂))
-    end
-    return d
-end
-
 function du_PCHIP(u::AbstractVector{<:Number}, t)
     h = map(_wide_diff, @view(t[2:end]), @view(t[1:(end - 1)]))
-    δ = map(_safe_secant, @view(u[2:end]), @view(u[1:(end - 1)]), h)
+    δ = map(_wide_diff, @view(u[2:end]), @view(u[1:(end - 1)])) ./ h
     s = sign.(δ)
 
     # Special handling of the slope at the endpoints, see
     # Cleve Moler, Numerical Computing with MATLAB, Chap 3.6 (file pchiptx.m, function pchipend())
     # `ifelse`/`&`, not `if`/`&&`, so `u` (and hence `δ`) may hold symbolic entries.
     function _edge_case(h₁, h₂, δ₁, δ₂)
-        d = _pchip_edge(h₁, h₂, δ₁, δ₂)
+        d = ((2 * h₁ + h₂) * δ₁ - h₁ * δ₂) / (h₁ + h₂)
         return ifelse(
             sign(d) != sign(δ₁),
             zero(eltype(δ)),
@@ -641,7 +574,9 @@ function du_PCHIP(u::AbstractVector{<:Number}, t)
         elseif k == lastindex(t)
             _edge_case(h[end], h[end - 1], δ[end], δ[end - 1])
         else
-            _pchip_harmonic(h[k - 1], h[k], δ[k - 1], δ[k])
+            w₁ = 2h[k] + h[k - 1]
+            w₂ = h[k] + 2h[k - 1]
+            (w₁ + w₂) / (w₁ / δ[k - 1] + w₂ / δ[k])
         end
 
         diff_sign_branch = if k == 1

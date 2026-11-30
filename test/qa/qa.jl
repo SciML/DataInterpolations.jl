@@ -18,9 +18,7 @@ const DATAINTERPOLATIONS_INTERNALS = (
     :ExtrapolationError, :IntegralNotFoundError, :_interpolate, :check_min_length,
     :check_no_duplicate_t, :derivative, :get_idx, :get_show, :integral, :munge_data,
     :to_plottable, :warn_if_ill_conditioned,
-    :_akima_scale, :_akima_scaled_secant, :_akima_weighted_slope,
-    :_makima_limited_slope, :_pchip_edge, :_pchip_harmonic,
-    :_safe_secant, :_hermite_c1, :_hermite_c2, :_akima_c, :_akima_d,
+
 )
 
 run_qa(
@@ -47,10 +45,10 @@ run_qa(
         all_qualified_accesses_are_public = (;
             ignore = (
                 DATAINTERPOLATIONS_INTERNALS...,
-                # ForwardDiff.{Dual,derivative,value,partials} are not marked public in
+                # ForwardDiff.{Dual,derivative,value} are not marked public in
                 # ForwardDiff, so the public-API check flags them; keep them allowed
                 # until ForwardDiff declares them public.
-                :Dual, :value, :partials,
+                :Dual, :value,
                 # Mooncake's tangent representation, which any package defining
                 # Mooncake rules has to reach for; not public in Mooncake.
                 :FData, :NoRData, :RData, :increment_and_get_rdata!,

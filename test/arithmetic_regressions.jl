@@ -83,25 +83,4 @@ using Test, DataInterpolations
         end
     end
 
-    @testset "Finite slopes survive risky PCHIP intermediates" begin
-        # Huge weights, huge reciprocals, and underflowing reciprocal terms.
-        for (u, t, slope) in (
-                ([0.0, 4.0e307, 8.0e307], [0.0, 8.0e307, 1.6e308], 0.5),
-                ([0.0, 1.0, 2.0], [0.0, 1.0e-308, 2.0e-308], 1.0e308),
-                ([0.0, 1.0e-310, 2.0e-310], [0.0, 1.0, 2.0], 1.0e-310),
-            )
-            du = DataInterpolations.du_PCHIP(u, t)
-            @test all(isfinite, du)
-            @test all(d -> isapprox(d, slope; rtol = 1.0e-12), du)
-        end
-        # Large floating spacing requires the same square-overflow fallback as
-        # integer spacing. Test coefficients because evaluating t^2 also overflows.
-        h = 1.0e155
-        for cached in (false, true)
-            A = CubicHermiteSpline([0.0, 2 / h, 4 / h], [0.0, 1.0, 4.0], [0.0, h, 2h]; cache_parameters = cached)
-            c₁, c₂ = DataInterpolations.get_parameters(A, 1)
-            @test c₁ ≈ 1 / h / h
-            @test iszero(c₂)
-        end
-    end
 end

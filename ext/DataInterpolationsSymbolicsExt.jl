@@ -1,23 +1,9 @@
 module DataInterpolationsSymbolicsExt
 
 using DataInterpolations: AbstractInterpolation
-import DataInterpolations: derivative, _akima_weighted_slope, _makima_limited_slope,
-    _pchip_edge, _pchip_harmonic, _akima_scale, _akima_scaled_secant,
-    _safe_secant, _hermite_c1, _hermite_c2, _akima_c, _akima_d
+import DataInterpolations: derivative
 using Symbolics: Symbolics, Num, unwrap, SymbolicUtils,
     @register_derivative, @register_symbolic
-
-@register_symbolic _safe_secant(b, a, h)
-@register_symbolic _hermite_c1(u0, u1, b0, dt)
-@register_symbolic _hermite_c2(u0, u1, b0, b1, c1, dt)
-@register_symbolic _akima_c(secant, b0, b1, dt)
-@register_symbolic _akima_d(secant, b0, b1, dt)
-@register_symbolic _akima_scale(s)
-@register_symbolic _akima_scaled_secant(m, scale)
-@register_symbolic _akima_weighted_slope(w1, w2, a, b)
-@register_symbolic _makima_limited_slope(d, dmax, s)
-@register_symbolic _pchip_edge(h1, h2, d1, d2)
-@register_symbolic _pchip_harmonic(h1, h2, d1, d2)
 
 @register_symbolic (interp::AbstractInterpolation)(t)
 Base.nameof(interp::AbstractInterpolation) = :Interpolation
