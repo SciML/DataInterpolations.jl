@@ -18,6 +18,10 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
             end
             A = ctor(shape([0.0, 1.0]), Int64[0, 4294967296]; cache_parameters = cache)
             @test scalar(A(2147483648.0)) == 0.5
+            # The subtraction overflows, but division by the spacing makes the
+            # secant finite. The affine midpoint is exactly zero.
+            A = ctor(shape([-1.0e308, 1.0e308]), [0.0, 2.0]; cache_parameters = cache)
+            @test scalar(A(1.0)) == 0.0
             A = ctor(shape(UInt8[250, 130, 10]), [0, 1, 2]; cache_parameters = cache)
             @test scalar(A(0.5)) ≈ 190
             @test scalar(A(1.5)) ≈ 70
@@ -41,6 +45,18 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
         @test g ≈ [-0.01875, -0.01875, 0, 0, 0]
         Au = MonotonicMakimaInterpolation(shape(u .* u"m"), t .* u"s"; cache_parameters = cache)
         @test scalar(Au(0.5u"s")) ≈ 0.00625u"m"
+    end
+
+    @testset "Finite Hermite coefficients after a large slope" begin
+        # Makima's first slope is 1.3h/2. Multiplying it by the spacing
+        # overflows, although both Hermite coefficients and the midpoint fit.
+        h = 1.5e308
+        for cache in (false, true), shape in shapes
+            A = MonotonicMakimaInterpolation(shape([0.0, h, h, h]), [0.0, 2.0, 4.0, 6.0]; cache_parameters = cache)
+            @test scalar(A(1.0)) / h ≈ 0.6625
+            H = CubicHermiteSpline(shape([(h / 2) * 1.3, 0, 0, 0]), shape([0.0, h, h, h]), [0.0, 2.0, 4.0, 6.0]; cache_parameters = cache)
+            @test scalar(H(1.0)) / h ≈ 0.6625
+        end
     end
 
     @testset "Affine AD at degenerate weights" begin
@@ -92,6 +108,12 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
         A = ctor(collect(akima_samples), [0.0, 1.0, 2.0, 3.0]; cache_parameters = cache)
         value = Symbolics.substitute(A(0.5), Dict(akima_samples => [0.0, 4.0e307, 4.0e307, 4.0e307]); fold = Val(true))
         @test Symbolics.value(value) ≈ 2.65e307
+    end
+
+    for cache in (false, true)
+        A = MonotonicMakimaInterpolation(collect(akima_samples), [0.0, 2.0, 4.0, 6.0]; cache_parameters = cache)
+        value = Symbolics.substitute(A(1.0), Dict(akima_samples => [0.0, 1.5e308, 1.5e308, 1.5e308]); fold = Val(true))
+        @test Symbolics.value(value) / 1.5e308 ≈ 0.6625
     end
 
     @variables pchip_samples[1:3]

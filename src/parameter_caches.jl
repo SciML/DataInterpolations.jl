@@ -243,31 +243,62 @@ _wide_diff(b, a) = b - a
 _wide_diff(b::Integer, a::Integer) = signed(widen(b)) - signed(widen(a))
 _wide_diff(b::AbstractArray, a::AbstractArray) = _wide_diff.(b, a)
 
+# A finite secant can have an overflowing numerator. Keep ordinary subtraction
+# and division in their original order, and split them only in that case.
+function _safe_secant(b, a, h)
+    delta = _wide_diff(b, a)
+    return if !isfinite(delta) && isfinite(a) && isfinite(b)
+        b / h - a / h
+    else
+        delta / h
+    end
+end
+
+function _hermite_spacing_square(dt)
+    divide_twice = dt isa Integer && isbitstype(typeof(dt)) &&
+        abs(dt) > isqrt(typemax(typeof(dt)))
+    square = divide_twice ? one(dt) : dt^2
+    divide_twice |= dt isa AbstractFloat && isfinite(dt) && !isfinite(square)
+    return square, divide_twice
+end
+
+# Scalar coefficient operations are shared by every layout and cache setting.
+# Symbolic registration defers the exceptional arithmetic until substitution.
+function _hermite_c1(u0, u1, b0, dt)
+    delta = _wide_diff(u1, u0)
+    square, twice = _hermite_spacing_square(dt)
+    c1 = twice ? ((delta - b0 * dt) / dt) / dt : (delta - b0 * dt) / square
+    if !isfinite(c1)
+        secant = _safe_secant(u1, u0, dt)
+        scale = max(abs(secant), abs(b0))
+        safe = ifelse(iszero(_akima_primal(scale)), oneunit(scale), scale)
+        c1 = ((secant / safe - b0 / safe) / dt) * safe
+    end
+    return c1
+end
+
+function _hermite_c2(u0, u1, b0, b1, c1, dt)
+    delta = _wide_diff(b1, b0)
+    square, twice = _hermite_spacing_square(dt)
+    c2 = twice ? ((delta - 2c1 * dt) / dt) / dt : (delta - 2c1 * dt) / square
+    if !isfinite(c2)
+        secant = _safe_secant(u1, u0, dt)
+        scale = max(abs(secant), abs(b0), abs(b1))
+        safe = ifelse(iszero(_akima_primal(scale)), oneunit(scale), scale)
+        c2 = (((b1 / safe + b0 / safe - 2 * (secant / safe)) / dt) / dt) * safe
+    end
+    return c2
+end
+
 function cubic_hermite_spline_parameters(du, u, t, idx)
-    Δt = _wide_diff(t[idx + 1], t[idx])
-    u₀ = _u_view(u, idx)
-    u₁ = _u_view(u, idx + 1)
-    du₀ = _u_view(du, idx)
-    du₁ = _u_view(du, idx + 1)
-    Δu = _wide_diff(u₁, u₀)
-    Δdu = _wide_diff(du₁, du₀)
-    # Widened integer differences still need a guard when their square cannot
-    # fit. Preserve the usual division order for ordinary spacings.
-    divide_twice = Δt isa Integer && isbitstype(typeof(Δt)) &&
-        abs(Δt) > isqrt(typemax(typeof(Δt)))
-    Δt² = divide_twice ? one(Δt) : Δt^2
-    divide_twice |= Δt isa AbstractFloat && isfinite(Δt) && !isfinite(Δt²)
-    c₁ = if divide_twice
-        ((Δu - du₀ * Δt) / Δt) / Δt
-    else
-        (Δu - du₀ * Δt) / Δt²
-    end
-    c₂ = if divide_twice
-        ((Δdu - 2c₁ * Δt) / Δt) / Δt
-    else
-        (Δdu - 2c₁ * Δt) / Δt²
-    end
-    return c₁, c₂
+    dt = _wide_diff(t[idx + 1], t[idx])
+    u0 = _u_view(u, idx)
+    u1 = _u_view(u, idx + 1)
+    b0 = _u_view(du, idx)
+    b1 = _u_view(du, idx + 1)
+    c1 = _hermite_c1.(u0, u1, b0, Ref(dt))
+    c2 = _hermite_c2.(u0, u1, b0, b1, c1, Ref(dt))
+    return c1, c2
 end
 
 struct QuinticHermiteParameterCache{pType}

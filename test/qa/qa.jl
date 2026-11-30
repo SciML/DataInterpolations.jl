@@ -20,6 +20,7 @@ const DATAINTERPOLATIONS_INTERNALS = (
     :to_plottable, :warn_if_ill_conditioned,
     :_akima_scale, :_akima_scaled_secant, :_akima_weighted_slope,
     :_makima_limited_slope, :_pchip_edge, :_pchip_harmonic,
+    :_safe_secant, :_hermite_c1, :_hermite_c2,
 )
 
 run_qa(

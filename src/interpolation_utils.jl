@@ -598,7 +598,7 @@ end
 
 function du_PCHIP(u::AbstractVector{<:Number}, t)
     h = map(_wide_diff, @view(t[2:end]), @view(t[1:(end - 1)]))
-    δ = map(_wide_diff, @view(u[2:end]), @view(u[1:(end - 1)])) ./ h
+    δ = map(_safe_secant, @view(u[2:end]), @view(u[1:(end - 1)]), h)
     s = sign.(δ)
 
     # Special handling of the slope at the endpoints, see
