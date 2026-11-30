@@ -18,6 +18,8 @@ const DATAINTERPOLATIONS_INTERNALS = (
     :ExtrapolationError, :IntegralNotFoundError, :_interpolate, :check_min_length,
     :check_no_duplicate_t, :derivative, :get_idx, :get_show, :integral, :munge_data,
     :to_plottable, :warn_if_ill_conditioned,
+    :_akima_scale, :_akima_scaled_secant, :_akima_weighted_slope,
+    :_makima_limited_slope, :_pchip_edge, :_pchip_harmonic,
 )
 
 run_qa(

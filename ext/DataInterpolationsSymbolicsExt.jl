@@ -2,10 +2,12 @@ module DataInterpolationsSymbolicsExt
 
 using DataInterpolations: AbstractInterpolation
 import DataInterpolations: derivative, _akima_weighted_slope, _makima_limited_slope,
-    _pchip_edge, _pchip_harmonic
+    _pchip_edge, _pchip_harmonic, _akima_scale, _akima_scaled_secant
 using Symbolics: Symbolics, Num, unwrap, SymbolicUtils,
     @register_derivative, @register_symbolic
 
+@register_symbolic _akima_scale(s)
+@register_symbolic _akima_scaled_secant(m, scale)
 @register_symbolic _akima_weighted_slope(w1, w2, a, b)
 @register_symbolic _makima_limited_slope(d, dmax, s)
 @register_symbolic _pchip_edge(h1, h2, d1, d2)

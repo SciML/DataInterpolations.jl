@@ -368,6 +368,17 @@ function _akima_slope_type(u, t)
     return typeof(_wide_diff(oneunit(U), zero(U)) / _wide_diff(oneunit(V), zero(V)))
 end
 
+# These scalar operations stay opaque for symbolic samples: deciding that a
+# symbolic expression is finite at construction must not disable later scaling.
+function _akima_scale(s)
+    return if !isfinite(16 * s)
+        s / oneunit(s)
+    else
+        one(s / oneunit(s))
+    end
+end
+_akima_scaled_secant(m, scale) = m / scale
+
 # Keep the ordinary arithmetic order, but recover a convex combination when an
 # intermediate product or the sum of weights overflows. Registered as an opaque
 # symbolic operation so substitution uses the same guarded numeric calculation.
@@ -408,11 +419,11 @@ function _akima_slopes!(
         end
         # Scale only the exceptional range; the ordinary path keeps its original
         # operation order and bits. This also protects the extrapolated secants.
-        scale = maximum(abs, view(m, 3:(n + 1)))
-        scaled = !isfinite(16 * scale)
+        scale = _akima_scale(maximum(abs, view(m, 3:(n + 1))))
+        scaled = !isone(scale)
         if scaled
             for i in 3:(n + 1)
-                m[i] /= scale
+                m[i] = _akima_scaled_secant(m[i], scale)
             end
         end
         m[2] = 2 * m[3] - m[4]

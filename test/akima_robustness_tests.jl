@@ -61,6 +61,18 @@ using Test, DataInterpolations, ForwardDiff, Symbolics, Unitful
         value = Symbolics.substitute(A(0.5), Dict(akima_samples => [0.0, 1.0e-200, 1.0e200, 2.0e200]); fold = Val(true))
         @test Symbolics.value(value) ≈ 1.25e-201
     end
+    for cache in (false, true),
+            ctor in (
+                (u, t; kwargs...) -> AkimaInterpolation(u, t; modified = true, kwargs...),
+                MonotonicMakimaInterpolation,
+            )
+        # The first Makima slope is 1.3h and the next is zero, so the midpoint is
+        # (1/2 + 1.3/8)h. Forming the unscaled outer weight overflows before halving.
+        A = ctor(collect(akima_samples), [0.0, 1.0, 2.0, 3.0]; cache_parameters = cache)
+        value = Symbolics.substitute(A(0.5), Dict(akima_samples => [0.0, 4.0e307, 4.0e307, 4.0e307]); fold = Val(true))
+        @test Symbolics.value(value) ≈ 2.65e307
+    end
+
     @variables pchip_samples[1:3]
     for cache in (false, true)
         P = PCHIPInterpolation(collect(pchip_samples), [0.0, 1.0, 2.0]; cache_parameters = cache)
