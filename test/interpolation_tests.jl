@@ -1180,6 +1180,10 @@ end
             @test A.b[4] ≈ -5.0e307
             @test A(3.5) ≈ 8.125e307
         end
+        # A common scale can erase the tiny secant that supplies the only weight.
+        A = AkimaInterpolation([2.0e300, 1.0e300, 0.0, 1.0e-300, 1.0e-300], 0:4; tol = 0)
+        @test A.b[3] ≈ -1.0e300
+        @test DataInterpolations.derivative(A, 2.0) ≈ -1.0e300
         # Divide before doubling in the active blend, whose weights remain finite.
         for (T, scale) in ((Float16, Float16(4096)), (Float64, ldexp(1.0, 1020)))
             u = T.([0; cumsum([0, 0, -4, 4, -4, 0, 4, -4, 4, -3, 0, 0])]) .* scale

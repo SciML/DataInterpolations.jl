@@ -405,7 +405,7 @@ _akima_primal(x::ForwardDiff.Dual) = _akima_primal(ForwardDiff.value(x))
 # (dm, f1, f2, f12, w1, w2, ind, b-default) of the original vectorized formulation is
 # fused into a scalar pass.
 # Specialize the two modes so older Julia versions also eliminate the unused
-# rescaling path for the default cutoff.
+# exact-mode arithmetic for the default cutoff.
 @inline function _akima_slopes!(b, m, u, t, modified, tol::Real = 1.0e-9)
     if iszero(tol)
         return _akima_slopes!(b, m, u, t, modified, tol, Val(true))
@@ -438,8 +438,8 @@ function _akima_slopes!(
         wmax = zero(T)
         for i in 1:(exact ? 0 : n)
             if modified
-                w1 = abs(m[i + 3] - m[i + 2]) + abs(m[i + 3] + m[i + 2]) / 2
-                w2 = abs(m[i + 1] - m[i]) + abs(m[i + 1] + m[i]) / 2
+                w1 = abs(m[i + 3] - m[i + 2]) + abs(m[i + 3] / 2 + m[i + 2] / 2)
+                w2 = abs(m[i + 1] - m[i]) + abs(m[i + 1] / 2 + m[i] / 2)
             else
                 w1 = abs(m[i + 3] - m[i + 2])
                 w2 = abs(m[i + 1] - m[i])
@@ -448,18 +448,14 @@ function _akima_slopes!(
             wmax = ifelse(w12 > wmax, w12, wmax)
         end
         # Convert the product, so a tiny tolerance can still give a representable cutoff.
-        cutoff = exact ? zero(one(T)) : oftype(wmax, tol * wmax)
+        cutoff = oftype(wmax, tol * wmax)
 
         # Second pass: coefficients
         for i in 1:n
-            # Exact mode scales all four secants before forming weights, so even
-            # finite makima weights whose intermediate sums overflow keep their ratio.
-            scale = exact ? max(abs(m[i]), abs(m[i + 1]), abs(m[i + 2]), abs(m[i + 3])) : one(T)
-            scale = ifelse(_akima_primal(scale) > zero(scale), scale, oneunit(scale))
-            mll, ml, mr, mrr = m[i] / scale, m[i + 1] / scale, m[i + 2] / scale, m[i + 3] / scale
+            mll, ml, mr, mrr = m[i], m[i + 1], m[i + 2], m[i + 3]
             if modified
-                w1 = abs(mrr - mr) + abs(mrr + mr) / 2
-                w2 = abs(ml - mll) + abs(ml + mll) / 2
+                w1 = abs(mrr - mr) + abs(mrr / 2 + mr / 2)
+                w2 = abs(ml - mll) + abs(ml / 2 + mll / 2)
                 bdefault = (m[i + 1] + m[i + 2]) / 2
             else
                 w1 = abs(mrr - mr)
