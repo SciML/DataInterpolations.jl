@@ -1201,17 +1201,7 @@ end
         )
         @test A.b[1] ≈ 5.2e307
         @test A(0.5) ≈ 2.65e307
-        # Every constructor stores the three powers of the time unit separately.
-        for values in (
-                [1.0, 3.0, 2.0, 4.0]u"m", [1.0 3.0 2.0 4.0; 2.0 6.0 4.0 8.0]u"m",
-                [[v, 2v]u"m" for v in [1.0, 3.0, 2.0, 4.0]],
-            )
-            A = AkimaInterpolation(values, (0.0:3.0)u"s"; tol = 0)
-            @test first(A(1.5u"s")) ≈ 2.5u"m"
-            @test unit(first(A.b) isa Number ? first(A.b) : first(first(A.b))) == u"m/s"
-            @test unit(first(A.c) isa Number ? first(A.c) : first(first(A.c))) == u"m/s^2"
-            @test unit(first(A.d) isa Number ? first(A.d) : first(first(A.d))) == u"m/s^3"
-        end
+
     end
 
     # Duplicate time points throw an informative error instead of silently

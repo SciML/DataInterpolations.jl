@@ -380,18 +380,10 @@ function _akima_slope_type(u, t)
     return typeof(_wide_diff(oneunit(U), zero(U)) / _wide_diff(oneunit(V), zero(V)))
 end
 
-# Each coefficient carries a different power of the time unit. Preserve the
-# historical storage precision when both samples and knots are machine floats.
-function _akima_coefficient_types(u, t)
-    U, V = eltype(u), eltype(t)
-    if U in (Float16, Float32, Float64) && V in (Float16, Float32, Float64)
-        return U, U, U
-    end
-    B = _akima_slope_type(u, t)
-    V = isconcretetype(V) ? V : mapreduce(typeof, promote_type, t)
-    C = typeof(zero(B) / oneunit(V))
-    D = typeof(zero(C) / oneunit(V))
-    return B, C, D
+# Concrete noninteger samples retain Akima's original coefficient precision.
+function _akima_coefficient_type(u, t)
+    U = eltype(u)
+    return isconcretetype(U) && !(U <: Integer) ? U : _akima_slope_type(u, t)
 end
 
 # Compare values rather than Dual partials at zero weights, including nested AD.
@@ -487,15 +479,15 @@ end
 
 # In-place scalar kernel for computing the Akima / makima coefficients.
 function _akima_init!(
-        b::AbstractVector{T}, c::AbstractVector, d::AbstractVector,
+        b::AbstractVector{T}, c::AbstractVector{T}, d::AbstractVector{T},
         u::AbstractVector, t::AbstractVector, ::Val{modified}, tol::Real
     ) where {T, modified}
     n = length(u)
     m = Vector{T}(undef, n + 3)
     _akima_slopes!(b, m, u, t, Val(modified), tol)
     if n == 2
-        fill!(c, zero(eltype(c)))
-        fill!(d, zero(eltype(d)))
+        fill!(c, zero(T))
+        fill!(d, zero(T))
         return nothing
     end
     @inbounds begin
@@ -532,10 +524,10 @@ Base.@constprop :aggressive function AkimaInterpolation(
     check_akima_tol(tol)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
-    B, C, D = _akima_coefficient_types(u, t)
-    b = Vector{B}(undef, n)
-    c = Vector{C}(undef, n - 1)
-    d = Vector{D}(undef, n - 1)
+    T = _akima_coefficient_type(u, t)
+    b = Vector{T}(undef, n)
+    c = Vector{T}(undef, n - 1)
+    d = Vector{T}(undef, n - 1)
     _akima_init!(b, c, d, u, t, Val(modified), tol)
 
     A = AkimaInterpolation(
@@ -572,10 +564,10 @@ Base.@constprop :aggressive function AkimaInterpolation(
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
     dims = size(u)[1:(end - 1)]
-    B, C, D = _akima_coefficient_types(u, t)
-    b = Array{B}(undef, dims..., n)
-    c = Array{C}(undef, dims..., n - 1)
-    d = Array{D}(undef, dims..., n - 1)
+    S = _akima_coefficient_type(u, t)
+    b = Array{S}(undef, dims..., n)
+    c = Array{S}(undef, dims..., n - 1)
+    d = Array{S}(undef, dims..., n - 1)
     u_flat = reshape(u, :, n)
     b_flat = reshape(b, :, n)
     c_flat = reshape(c, :, n - 1)
@@ -617,15 +609,15 @@ Base.@constprop :aggressive function AkimaInterpolation(
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
     dim = length(u[1])
-    B, C, D = _akima_coefficient_types(Iterators.flatten(u), t)
-    b = [Vector{B}(undef, dim) for _ in 1:n]
-    c = [Vector{C}(undef, dim) for _ in 1:(n - 1)]
-    d = [Vector{D}(undef, dim) for _ in 1:(n - 1)]
+    S = _akima_coefficient_type(Iterators.flatten(u), t)
+    b = [Vector{S}(undef, dim) for _ in 1:n]
+    c = [Vector{S}(undef, dim) for _ in 1:(n - 1)]
+    d = [Vector{S}(undef, dim) for _ in 1:(n - 1)]
     for j in 1:dim
         u_j = [u_[j] for u_ in u]
-        b_j = Vector{B}(undef, n)
-        c_j = Vector{C}(undef, n - 1)
-        d_j = Vector{D}(undef, n - 1)
+        b_j = Vector{S}(undef, n)
+        c_j = Vector{S}(undef, n - 1)
+        d_j = Vector{S}(undef, n - 1)
         _akima_init!(b_j, c_j, d_j, u_j, t, Val(modified), tol)
         for i in 1:n
             b[i][j] = b_j[i]
