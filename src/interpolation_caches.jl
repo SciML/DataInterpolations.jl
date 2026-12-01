@@ -477,6 +477,14 @@ function _akima_slopes!(
     return nothing
 end
 
+# Branch before constructing Val flags so a runtime `modified` does not box `tol`.
+@inline function _akima_init!(b, c, d, u, t, modified::Bool, tol::Real)
+    if modified
+        return _akima_init!(b, c, d, u, t, Val(true), tol)
+    end
+    return _akima_init!(b, c, d, u, t, Val(false), tol)
+end
+
 # In-place scalar kernel for computing the Akima / makima coefficients.
 function _akima_init!(
         b::AbstractVector{T}, c::AbstractVector{T}, d::AbstractVector{T},
@@ -528,7 +536,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
     b = Vector{T}(undef, n)
     c = Vector{T}(undef, n - 1)
     d = Vector{T}(undef, n - 1)
-    _akima_init!(b, c, d, u, t, Val(modified), tol)
+    _akima_init!(b, c, d, u, t, modified, tol)
 
     A = AkimaInterpolation(
         u, t, nothing, b, c, d, extrapolation_left,
@@ -575,7 +583,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
     for i in axes(u_flat, 1)
         _akima_init!(
             view(b_flat, i, :), view(c_flat, i, :), view(d_flat, i, :),
-            view(u_flat, i, :), t, Val(modified), tol
+            view(u_flat, i, :), t, modified, tol
         )
     end
 
@@ -618,7 +626,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
         b_j = Vector{S}(undef, n)
         c_j = Vector{S}(undef, n - 1)
         d_j = Vector{S}(undef, n - 1)
-        _akima_init!(b_j, c_j, d_j, u_j, t, Val(modified), tol)
+        _akima_init!(b_j, c_j, d_j, u_j, t, modified, tol)
         for i in 1:n
             b[i][j] = b_j[i]
         end
