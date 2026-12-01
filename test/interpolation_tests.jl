@@ -1464,6 +1464,27 @@ end
     @test @inferred(output_dim(A)) == 2
     @test @inferred(output_size(A)) == (4, 3)
 
+    @testset "Integral on a non-uniform grid" begin
+        # A quadratic polynomial is reproduced exactly by the spline
+        f = x -> 1 + 2x - 3x^2
+        F = x -> x + x^2 - x^3
+        t = [0.0, 0.3, 1.0, 1.4, 3.0]
+        u = f.(t)
+        for cache_parameters in (false, true)
+            A = QuadraticSpline(u, t; cache_parameters)
+            for (a, b) in ((0.0, 0.3), (0.3, 1.0), (1.4, 3.0), (0.1, 2.5), (0.0, 3.0))
+                @test DataInterpolations.integral(A, a, b) ≈ F(b) - F(a)
+            end
+            @test DataInterpolations.integral(A, 2.0) ≈ F(2.0) - F(0.0)
+            A_ext = QuadraticSpline(
+                u, t; extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A_ext, -0.5, 3.5) ≈ F(3.5) - F(-0.5)
+        end
+        A = QuadraticSpline([u u .+ 1]', t)
+        @test DataInterpolations.integral(A, 0.1, 2.5) ≈ (F(2.5) - F(0.1)) .+ [0.0, 2.4]
+    end
+
     @testset "AbstractMatrix" begin
         t = 0.1:0.1:1.0
         u2d = [sin.(t) cos.(t)]' |> collect

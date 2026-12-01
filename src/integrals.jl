@@ -398,8 +398,9 @@ function _integral(
     α, β = get_parameters(A, idx)
     uᵢ = _u_view(A.u, idx)
     tᵢ = A.t[idx]
-    t1_rel = t1 - tᵢ
-    t2_rel = t2 - tᵢ
+    hᵢ = A.t[idx + 1] - tᵢ
+    t1_rel = (t1 - tᵢ) / hᵢ
+    t2_rel = (t2 - tᵢ) / hᵢ
     Δt = t2 - t1
     return @. Δt *
         (α * (t2_rel^2 + t1_rel * t2_rel + t1_rel^2) / 3 + β * (t2_rel + t1_rel) / 2 + uᵢ)
