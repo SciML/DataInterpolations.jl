@@ -527,12 +527,15 @@ end
         end
     end
 
-    u = [1.0e16, 1.0]
     t = [0.0, 1.0]
-    A = SmoothedLinearInterpolation(u, t)
-    @test A(first(t)) == first(u)
-    @test A(last(t)) == last(u)
-    @test DataInterpolations.derivative(A, last(t)) == (u[2] - u[1]) / (t[2] - t[1])
+    for u in ([1.0, 1.0e20], [1.0e20, 1.0], [1.0e16, 1.0])
+        A = SmoothedLinearInterpolation(u, t)
+        slope = (u[2] - u[1]) / (t[2] - t[1])
+        @test A(first(t)) == first(u)
+        @test A(last(t)) == last(u)
+        @test DataInterpolations.derivative(A, first(t)) == slope
+        @test DataInterpolations.derivative(A, last(t)) == slope
+    end
 end
 
 @testset "Quadratic Interpolation" begin
