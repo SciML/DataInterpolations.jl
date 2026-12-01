@@ -178,6 +178,27 @@ end
             end
         end
     end
+
+    # Outside the data the extrapolated function is constant, so the derivative is zero for
+    # every order. `Linear` used to evaluate the derivative at the boundary knot, which is
+    # `NaN` for a `ConstantInterpolation`.
+    for dir in (:left, :right),
+            extrapolation_type in instances(ExtrapolationType.T)
+
+        (extrapolation_type == ExtrapolationType.None) && continue
+        @testset "derivative, extrapolation type $extrapolation_type, dir = $dir" begin
+            A = ConstantInterpolation(u, t; extrapolation = extrapolation_type, dir)
+            A_mat = ConstantInterpolation(
+                u_mat, t; extrapolation = extrapolation_type, dir
+            )
+            for t_eval in (-0.5, 4.5)
+                for order in (1, 2)
+                    @test DataInterpolations.derivative(A, t_eval, order) == 0.0
+                    @test DataInterpolations.derivative(A_mat, t_eval, order) == [0.0, 0.0]
+                end
+            end
+        end
+    end
 end
 
 @testset "Linear Interpolation" begin
