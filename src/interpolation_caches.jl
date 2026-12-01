@@ -291,8 +291,6 @@ end
 It is a spline interpolation built from cubic polynomials. It forms a continuously differentiable function. For more details, refer: [https://en.wikipedia.org/wiki/Akima_spline](https://en.wikipedia.org/wiki/Akima_spline).
 Extrapolation extends the last cubic polynomial on each side.
 
-At zero primal weights, differentiation follows the unweighted fallback slope.
-
 # Arguments
 
   - `u`: data points.
