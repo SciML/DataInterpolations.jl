@@ -165,6 +165,15 @@ A = PCHIPInterpolation(u, t)
 plot(A)
 ```
 
+## Monotonic Makima Interpolation
+
+This is a `CubicHermiteSpline` with modified Akima slopes passed through a Fritsch–Carlson limiter, preserving monotonicity and keeping flat segments flat. Where the limiter leaves the slopes unchanged it matches makima; see [`MonotonicMakimaInterpolation`](@ref) for the algorithm.
+
+```@example tutorial
+A = MonotonicMakimaInterpolation(u, t)
+plot(A)
+```
+
 ## Quintic Hermite Spline
 
 This is the quintic (fifth order) Hermite interpolation. It matches the values and first and second order derivatives in the data points exactly.

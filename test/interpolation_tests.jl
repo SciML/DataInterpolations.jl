@@ -108,7 +108,7 @@ end
     u_ = x' .* y
     u = [u_[:, i:(i + 1)] for i in 1:2:10]
     t = 1.0collect(2:2:10)
-    @test_broken @inferred(
+    @test @inferred(
         LinearInterpolation(
             u, t; extrapolation = ExtrapolationType.Extension
         )
@@ -613,7 +613,7 @@ end
 
     # Vector{Matrix} interpolation test
     u = [repeat(u[i], 1, 3) for i in 1:4]
-    @test_broken @inferred(
+    @test @inferred(
         QuadraticInterpolation(
             u, t; extrapolation = ExtrapolationType.Extension
         )
@@ -767,6 +767,13 @@ end
     A = @inferred(AkimaInterpolation(u, t))
     @test_throws DataInterpolations.LeftExtrapolationError A(-1.0)
     @test_throws DataInterpolations.RightExtrapolationError A(11.0)
+
+    # Two points: the straight line through them
+    for modified in (false, true)
+        A2 = AkimaInterpolation([1.0, 3.0], [0.0, 2.0]; modified)
+        @test A2.b == [1.0, 1.0]
+        @test A2.(0.0:0.25:2.0) ≈ 1.0 .+ (0.0:0.25:2.0)
+    end
 
     # Modified Akima (makima) — same struct, different b computation
     @testset "Modified Akima (makima)" begin
@@ -1132,85 +1139,74 @@ end
         end
     end
 
-    # Akima / makima knot slopes without a cutoff: the weighted mean of the adjacent
-    # secants (weights rescaled by their maximum) wherever `w1 + w2 != 0`.
-    function akima_reference_b(u, t, modified)
-        s = diff(u) ./ diff(t)
-        m1, mn = 2 * s[1] - s[2], 2 * s[end] - s[end - 1]
-        m = [2 * m1 - s[1]; m1; s; mn; 2 * mn - s[end]]
-        return map(eachindex(u)) do i
-            mll, ml, mr, mrr = m[i], m[i + 1], m[i + 2], m[i + 3]
-            w1 = abs(mrr - mr) + (modified ? abs(mrr + mr) / 2 : 0.0)
-            w2 = abs(ml - mll) + (modified ? abs(ml + mll) / 2 : 0.0)
-            w1 + w2 == 0 && return modified ? 0.0 : (mrr + mll) / 2
-            sc = max(w1, w2)
-            return (w1 / sc * ml + w2 / sc * mr) / (w1 / sc + w2 / sc)
-        end
-    end
-
-    @testset "Akima tol" begin
-        rng = StableRNG(614)
-        noisy = [1.0 .+ 1.0e-11 .* randn(rng, 10); 1.0 .+ (1:5)]
+    @testset "Akima tolerance" begin
+        u, t = [0.0, 0, 0, 0, 2, 5, 8, 100, 100, 100], collect(0.0:9.0)
+        # At knot 4 the weights are (1, 0), their global maximum sum is 92,
+        # the weighted slope is 0, and the outer-secant mean is 3/2.
+        @test AkimaInterpolation(u, t; tol = 0).b[4] == 0
+        @test AkimaInterpolation(u, t; tol = 2 / 92).b[4] == 1.5
+        @test AkimaInterpolation(u, t; tol = 4 / (3 * 92)).b[4] ≈ 0.75
         for modified in (false, true)
-            for (u_, t_) in (
-                    (randn(rng, 20), cumsum(rand(rng, 20) .+ 0.1)),
-                    (noisy, collect(1.0:15.0)),
-                    (1.0e300 .* randn(rng, 10), collect(1.0:10.0)),
-                    ([0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0], collect(1.0:7.0)),
-                )
-                A0 = @inferred AkimaInterpolation(u_, t_; modified, tol = 0)
-                @test A0.b == akima_reference_b(u_, t_, modified)
-                @test AkimaInterpolation(u_, t_; modified).b ==
-                    AkimaInterpolation(u_, t_; modified, tol = 1.0e-9).b
+            @test AkimaInterpolation(u, t; modified).b ==
+                AkimaInterpolation(u, t; modified, tol = 1.0e-9).b
+            for bad in (-1, NaN)
+                @test_throws ArgumentError AkimaInterpolation(u, t; modified, tol = bad)
+                @test_throws ArgumentError AkimaInterpolation(permutedims(hcat(u, u)), t; modified, tol = bad)
+                @test_throws ArgumentError AkimaInterpolation([[v, v] for v in u], t; modified, tol = bad)
             end
-            # The default cutoff treats the ~1e-11 noise as flat; `tol = 0` does not.
-            @test AkimaInterpolation(noisy, 1.0:15.0; modified, tol = 0).b !=
-                AkimaInterpolation(noisy, 1.0:15.0; modified).b
-        end
-        # Zero weights: makima slope 0 on a plateau; classic Akima keeps lines straight.
-        @test AkimaInterpolation(zeros(5), 1.0:5.0; modified = true, tol = 0).b == zeros(5)
-        @test AkimaInterpolation(2.0:2.0:10.0, 1.0:5.0; tol = 0).b == fill(2.0, 5)
-        # Zero `Dual` weights do not take the 0/0 path.
-        for modified in (false, true)
-            g = ForwardDiff.gradient(
-                x -> AkimaInterpolation(x, 1.0:6.0; modified, tol = 0)(2.5),
-                [1.0, 1.0, 1.0, 1.0, 2.0, 3.0]
+            for tol in (0, 1.0e-9)
+                # Zero-weight AD uses a secant mean, preserving affine perturbations.
+                @test ForwardDiff.derivative(
+                    a -> DataInterpolations.derivative(
+                        AkimaInterpolation(a .* t, t; modified, tol), 3.0
+                    ), 0.0
+                ) ≈ 1
+                @test ForwardDiff.derivative(
+                    a -> AkimaInterpolation(t .+ a .* t .^ 2, t; modified, tol)(2.25), 0.0
+                ) ≈ 5.0625
+                A = AkimaInterpolation(
+                    BigFloat[1, 3], BigFloat[0, 3];
+                    modified, tol, extrapolation = ExtrapolationType.Extension
+                )
+                @test A(big"1.5") ≈ 2
+                @test A(big"-3") ≈ -1
+                @test DataInterpolations.derivative(A, big"1.5") ≈ BigFloat(2) / 3
+            end
+            # Normalize before adding weights in exact mode.
+            A = AkimaInterpolation(
+                [0.0, 0.5, 1.0, 0.5, 0.0, 0.5, 1.0] .* 1.0e308, 1.0:7.0;
+                modified, tol = 0
             )
-            @test all(isfinite, g)
-        end
-        @test_throws ArgumentError AkimaInterpolation(noisy, 1.0:15.0; tol = -1)
-    end
-
-    @testset "Akima exact weights near overflow" begin
-        u = [0.0, 0.5, 1.0, 0.5, 0.0, 0.5, 1.0] .* 1.0e308
-        for modified in (false, true)
-            A = AkimaInterpolation(u, collect(1.0:7.0); modified, tol = 0)
             @test A.b[4] ≈ -5.0e307
             @test A(3.5) ≈ 8.125e307
         end
-    end
-
-    @testset "Akima with two and three points" begin
-        for modified in (false, true), tol in (1.0e-9, 0)
-            # Two points: the straight line through them
-            for (u_, t_) in (([1.0, 3.0], [0.0, 3.0]), ([0.1, 0.2], [1.0, 2.0]))
-                k = (u_[2] - u_[1]) / (t_[2] - t_[1])
-                A = AkimaInterpolation(
-                    u_, t_; modified, tol, extrapolation = ExtrapolationType.Extension
-                )
-                @test A.b == [k, k] && A.c == [0.0] && A.d == [0.0]
-                for x in (t_[1] - 1, (t_[1] + t_[2]) / 2, t_[2] + 1)
-                    @test A(x) ≈ u_[1] + k * (x - t_[1])
-                    @test DataInterpolations.derivative(A, x) ≈ k
-                end
-                @test AkimaInterpolation([u_ u_]' |> collect, t_; modified, tol).b == [k k; k k]
-            end
-            # Three points: textbook slopes, collinear data stays a line
-            A = AkimaInterpolation([1.0, 2.0, 1.0], [0.0, 1.0, 3.0]; modified, tol)
-            @test A.b ≈ akima_reference_b([1.0, 2.0, 1.0], [0.0, 1.0, 3.0], modified)
-            @test A.([0.0, 1.0, 3.0]) ≈ [1.0, 2.0, 1.0]
-            @test AkimaInterpolation([1.0, 2.0, 3.0], [0.0, 1.0, 2.0]; modified, tol).b ==
-                ones(3)
+        # Divide before doubling in the active blend, whose weights remain finite.
+        for (T, scale) in ((Float16, Float16(4096)), (Float64, ldexp(1.0, 1020)))
+            u = T.([0; cumsum([0, 0, -4, 4, -4, 0, 4, -4, 4, -3, 0, 0])]) .* scale
+            A = AkimaInterpolation(u, T.(0:12); tol = 1)
+            @test A.b[5] / scale ≈ -8 / 5 rtol = 4eps(T)
+            @test A(T(4.5)) / scale ≈ -23 / 10 rtol = 4eps(T)
+        end
+        u = Float32[0, 0, 0, 0, 2.0e-18, 5.0e-18, 8.0e-18, 1.0e35, 1.0e35, 1.0e35]
+        @test AkimaInterpolation(u, Float32.(0:9); tol = 1.0e-50).b[4] ≈ 1.5f-18
+        @test AkimaInterpolation(u, Float32.(0:9); tol = 0).b[4] == 0
+        # Makima's finite weights can overflow while adding the two secants.
+        A = AkimaInterpolation(
+            [0.0, 4.0e307, 4.0e307, 4.0e307], 0.0:3.0;
+            modified = true, tol = 0
+        )
+        @test A.b[1] ≈ 5.2e307
+        @test A(0.5) ≈ 2.65e307
+        # Every constructor stores the three powers of the time unit separately.
+        for values in (
+                [1.0, 3.0, 2.0, 4.0]u"m", [1.0 3.0 2.0 4.0; 2.0 6.0 4.0 8.0]u"m",
+                [[v, 2v]u"m" for v in [1.0, 3.0, 2.0, 4.0]],
+            )
+            A = AkimaInterpolation(values, (0.0:3.0)u"s"; tol = 0)
+            @test first(A(1.5u"s")) ≈ 2.5u"m"
+            @test unit(first(A.b) isa Number ? first(A.b) : first(first(A.b))) == u"m/s"
+            @test unit(first(A.c) isa Number ? first(A.c) : first(first(A.c))) == u"m/s^2"
+            @test unit(first(A.d) isa Number ? first(A.d) : first(first(A.d))) == u"m/s^3"
         end
     end
 
@@ -1474,7 +1470,7 @@ end
     @test A(2.5) ≈ (uv[1] + uv[2]) / 2
     # Test allocation-free interpolation with Vector{StaticArrays.SVector}
     u_s = [convert(SVector{length(uv[1])}, i) for i in uv]
-    @test_broken @inferred(
+    @test @inferred(
         SmoothedConstantInterpolation(
             u_s, t; d_max
         )
@@ -2227,6 +2223,110 @@ end
     end
 end
 
+@testset "MonotonicMakimaInterpolation" begin
+    # `true` if `v` is non-decreasing up to floating-point rounding of the cubic evaluation
+    nondecreasing(v) = all(diff(v) .>= -8 * eps(maximum(abs, v)))
+
+    @testset "Monotone data gives a monotone interpolant" begin
+        rng = StableRNG(13)
+        for _ in 1:5
+            n = rand(rng, 4:12)
+            t = cumsum(rand(rng, n))
+            u = cumsum(rand(rng, n) .^ 3)
+            tt = range(t[1], t[end]; length = 1001)
+            @test nondecreasing(MonotonicMakimaInterpolation(u, t).(tt))
+            @test nondecreasing(-MonotonicMakimaInterpolation(-u, t).(tt))
+        end
+        # Plain makima overshoots on this data, the monotone variant does not
+        u = [0.0, 0.05, 1.0, 1.05, 1.1]
+        t = [0.0, 1.0, 1.1, 2.1, 3.1]
+        tt = range(t[1], t[end]; length = 3001)
+        @test !nondecreasing(AkimaInterpolation(u, t; modified = true).(tt))
+        @test nondecreasing(MonotonicMakimaInterpolation(u, t).(tt))
+    end
+
+    @testset "Equal to makima where the limiter is inactive" begin
+        t = collect(0.1:0.1:1.0)
+        u = exp.(t)
+        A = @inferred(MonotonicMakimaInterpolation(u, t))
+        @test A isa CubicHermiteSpline
+        @test A.du == AkimaInterpolation(u, t; modified = true).b
+    end
+
+    @testset "Flat segments stay flat" begin
+        u = [0.0, 1.0, 1.0, 1.0, 2.0, 3.0, 3.0]
+        t = collect(0.0:6.0)
+        A = MonotonicMakimaInterpolation(u, t)
+        @test all(A.(range(1.0, 3.0; length = 101)) .== 1.0)
+        @test all(A.(range(5.0, 6.0; length = 101)) .== 3.0)
+        @test nondecreasing(A.(range(0.0, 6.0; length = 601)))
+    end
+
+    @testset "Limiter scaling" begin
+        # Makima slopes [-3.5, 4.76, ...]: the sign pass zeroes the first one (opposite
+        # sign to the secant), the limiter scales the second one to 3 s₁.
+        u = [0.0, 0.05, 1.0, 1.05, 1.1]
+        t = [0.0, 1.0, 1.1, 2.1, 3.1]
+        B = AkimaInterpolation(u, t; modified = true)
+        A = MonotonicMakimaInterpolation(u, t)
+        @test A.du[1] == 0
+        @test A.du[2] ≈ 3 * 0.05
+        @test A.du[3:end] == B.b[3:end]
+
+        # A shallow segment between two steep ones: both end slopes are multiplied by
+        # r = 3 / max(α, β), so the larger goes to 3s (up to rounding) and the ratio is kept
+        u = [0.0, 1.0, 2.0, 2.1, 2.6, 3.1]
+        t = collect(0.0:5.0)
+        B = AkimaInterpolation(u, t; modified = true)
+        A = MonotonicMakimaInterpolation(u, t)
+        s = (u[4] - u[3]) / (t[4] - t[3])
+        r = 3 / (max(B.b[3], B.b[4]) / s)
+        @test r < 1
+        @test A.du[3] ≈ r * B.b[3]
+        @test A.du[4] ≈ r * B.b[4]
+        @test max(A.du[3], A.du[4]) ≈ 3s
+        @test A.du[[1, 2, 5, 6]] == B.b[[1, 2, 5, 6]]
+    end
+
+    @testset "Promoted array slopes" begin
+        u, t = [0, 1, 4, 9], [0.0, 1.0, 2.0, 3.0]
+        g = ForwardDiff.gradient(tt -> MonotonicMakimaInterpolation(float.(u), tt)(0.5), t)
+        for shape in (x -> reshape(x, 1, :), x -> [[v] for v in x])
+            @test only(MonotonicMakimaInterpolation(shape(u), Int.(t))(0.5)) ≈ 0.3125
+            @test ForwardDiff.gradient(
+                tt -> only(MonotonicMakimaInterpolation(shape(float.(u)), tt)(0.5)), t
+            ) ≈ g
+        end
+    end
+
+    @testset "Unitful slopes" begin
+        for u in ([0.0, 1.0, 4.0, 9.0], zeros(4))
+            A = MonotonicMakimaInterpolation(u * u"m", [0.0, 1.0, 2.0, 3.0]u"s")
+            reference = MonotonicMakimaInterpolation(u, [0.0, 1.0, 2.0, 3.0])(0.5)
+            @test A(0.5u"s") ≈ reference * u"m"
+        end
+    end
+
+    @testset "2-point tables" begin
+        A = MonotonicMakimaInterpolation([1.0, 3.0], [0.0, 2.0])
+        @test A.du == [1.0, 1.0]
+        @test A.(0.0:0.25:2.0) ≈ 1.0 .+ (0.0:0.25:2.0)
+        @test MonotonicMakimaInterpolation([1.0, 1.0], [0.0, 2.0]).du == [0.0, 0.0]
+    end
+
+    @testset "Extrapolation and caching" begin
+        u = [0.0, 0.05, 1.0, 1.05, 1.1]
+        t = [0.0, 1.0, 1.1, 2.1, 3.1]
+        A = MonotonicMakimaInterpolation(u, t)
+        @test_throws DataInterpolations.LeftExtrapolationError A(-1.0)
+        A_lin = MonotonicMakimaInterpolation(u, t; extrapolation = ExtrapolationType.Linear)
+        @test A_lin(4.0) ≈ u[end] + 0.9 * A.du[end]
+        A_cached = MonotonicMakimaInterpolation(u, t; cache_parameters = true)
+        tt = range(t[1], t[end]; length = 101)
+        @test A_cached.(tt) ≈ A.(tt)
+    end
+end
+
 @testset "Quintic Hermite Spline" begin
     test_interpolation_type(QuinticHermiteSpline)
 
@@ -2524,6 +2624,16 @@ f_cubic_spline = c -> square(CubicSpline, c)
     end
 end
 
+@testset "munge_data rejects unsorted t for matrix/N-d u" begin
+    # The vector `munge_data` method already rejects unsorted `t`; the matrix and
+    # N-d methods silently accepted it and returned wrong values
+    # (https://github.com/SciML/DataInterpolations.jl, candidate 5).
+    us = [1.0, 2.0, 3.0, 4.0]
+    ts = [1.0, 3.0, 2.0, 4.0]
+    @test_throws ArgumentError LinearInterpolation([us'; us'], ts)
+    @test_throws ArgumentError LinearInterpolation(reshape(vcat(us, us), 2, 1, 4), ts)
+end
+
 @testset "user error" begin
     @test_throws ArgumentError LinearInterpolation(rand(10), rand(10))
     @test_throws ArgumentError LinearInterpolation(1:10, rand(10))
@@ -2558,6 +2668,7 @@ end
     @test_nowarn bsa = BSplineApprox(x, t, 3, 20, :Average)
     @test_nowarn ai = AkimaInterpolation(x, t)
     @test_nowarn pc = PCHIPInterpolation(x, t)
+    @test_nowarn mmi = MonotonicMakimaInterpolation(x, t)
     @test_nowarn bsi = BSplineInterpolation(x, t, 3, :Average)
     @test_nowarn qs = QuadraticSpline(x, t)
     # `SmoothArcLengthInterpolation` fits circle/line segments, which requires branching on
