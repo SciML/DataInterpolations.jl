@@ -44,6 +44,8 @@ run_qa(
         all_qualified_accesses_are_public = (;
             ignore = (
                 DATAINTERPOLATIONS_INTERNALS...,
+                # Base's fixed-width integer union deliberately excludes Bool/BigInt.
+                :BitInteger,
                 # ForwardDiff.{Dual,derivative,value} are not marked public in
                 # ForwardDiff, so the public-API check flags them; keep them allowed
                 # until ForwardDiff declares them public.
