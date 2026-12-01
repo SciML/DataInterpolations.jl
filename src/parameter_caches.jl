@@ -307,18 +307,28 @@ end
 # Promote fixed-width integers before subtracting: promotion by the later division
 # is too late to prevent signed overflow or unsigned wraparound.
 _wide_diff(b, a) = b - a
-_wide_diff(b::Integer, a::Integer) = signed(widen(b)) - signed(widen(a))
+@inline function _wide_diff(b::Base.BitInteger, a::Base.BitInteger)
+    # Preserve native arithmetic for the widest integers; widening them creates BigInt.
+    (sizeof(b) == 16 || sizeof(a) == 16) && return b - a
+    return signed(widen(b)) - signed(widen(a))
+end
 _wide_diff(b::AbstractArray, a::AbstractArray) = _wide_diff.(b, a)
 
+# Keep native Int64 subtraction in the evaluation hot path, as on master.
+# Narrow and unsigned data still need widening before their differences.
+_hermite_diff(b, a) = _wide_diff(b, a)
+_hermite_diff(b::Int64, a::Int64) = b - a
+_hermite_diff(b::AbstractArray, a::AbstractArray) = _hermite_diff.(b, a)
+
 function cubic_hermite_spline_parameters(du, u, t, idx)
-    Δt = _wide_diff(t[idx + 1], t[idx])
+    Δt = _hermite_diff(t[idx + 1], t[idx])
     Δt = Δt isa Integer ? float(Δt) : Δt
     u₀ = _u_view(u, idx)
     u₁ = _u_view(u, idx + 1)
     du₀ = _u_view(du, idx)
     du₁ = _u_view(du, idx + 1)
-    c₁ = (_wide_diff(u₁, u₀) - du₀ * Δt) / Δt^2
-    c₂ = (_wide_diff(du₁, du₀) - 2c₁ * Δt) / Δt^2
+    c₁ = (_hermite_diff(u₁, u₀) - du₀ * Δt) / Δt^2
+    c₂ = (_hermite_diff(du₁, du₀) - 2c₁ * Δt) / Δt^2
     return c₁, c₂
 end
 

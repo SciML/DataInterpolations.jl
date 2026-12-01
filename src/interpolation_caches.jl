@@ -372,6 +372,12 @@ function _akima_slope_type(u, t)
     return typeof(_wide_diff(oneunit(U), zero(U)) / _wide_diff(oneunit(V), zero(V)))
 end
 
+# Concrete noninteger samples retain Akima's original coefficient precision.
+function _akima_coefficient_type(u, t)
+    U = eltype(u)
+    return isconcretetype(U) && !(U <: Integer) ? U : _akima_slope_type(u, t)
+end
+
 # In-place scalar kernel for the Akima / makima knot slopes `b` (length n).
 # `m` is a length-(n+3) buffer that is filled with the padded divided differences:
 # `m[k + 2]` is the secant of segment `k` (k = 1, ..., n - 1), and `m[1:2]`,
@@ -434,8 +440,7 @@ function _akima_slopes!(
             part = 2 * w12 > tol
             s = ifelse(part, ifelse(w1 > w2, w1, w2), oneunit(w12))
             bw = (w1 / s * m[i + 1] + w2 / s * m[i + 2]) / ifelse(part, w12 / s, one(w12))
-            denom = ifelse(part, tol, oneunit(tol))
-            λ = 2 * w12 / denom - 1
+            λ = 2 * w12 / ifelse(part, tol, oneunit(tol)) - 1
             b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
         end
     end
@@ -483,7 +488,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
     check_min_length(AkimaInterpolation, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
-    T = _akima_slope_type(u, t)
+    T = _akima_coefficient_type(u, t)
     b = Vector{T}(undef, n)
     c = Vector{T}(undef, n - 1)
     d = Vector{T}(undef, n - 1)
@@ -522,7 +527,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
     dims = size(u)[1:(end - 1)]
-    S = _akima_slope_type(u, t)
+    S = _akima_coefficient_type(u, t)
     b = Array{S}(undef, dims..., n)
     c = Array{S}(undef, dims..., n - 1)
     d = Array{S}(undef, dims..., n - 1)
@@ -566,7 +571,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
     dim = length(u[1])
-    S = _akima_slope_type(Iterators.flatten(u), t)
+    S = _akima_coefficient_type(Iterators.flatten(u), t)
     b = [Vector{S}(undef, dim) for _ in 1:n]
     c = [Vector{S}(undef, dim) for _ in 1:(n - 1)]
     d = [Vector{S}(undef, dim) for _ in 1:(n - 1)]
@@ -1911,16 +1916,6 @@ computed in three steps:
     scaled slope is `3 s_k` up to rounding (within a few ulps), not exactly `3 s_k`. A
     slope shared with the previous segment can only shrink (`τ ≤ 1`), so all segments end
     up inside the square, up to that rounding.
-
-Fritsch & Carlson (1980) show that a cubic Hermite segment is monotone if and only if
-`(α, β)` lies in a certain region of the first quadrant, which contains the square `[0, 3]²`.
-Their algorithm limits `(α, β)` to the disk of radius 3 instead, with the scaling factor
-`τ = 3 / √(α² + β²)`; the square used here is a larger subset of the monotonicity region,
-so it modifies the makima slopes less often and less strongly (for example `(α, β) = (3, 3)`
-is left unchanged). Fritsch–Butland type methods such as [`PCHIPInterpolation`](@ref)
-(weighted harmonic mean of the secants) and the method of Steffen (1990) differ in that they
-do not limit an existing slope: they define the slope by a formula that lies in the
-monotonicity region by construction, so they do not reduce to makima on smooth data.
 
 References:
 
