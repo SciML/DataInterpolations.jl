@@ -15,6 +15,13 @@ using Symbolics
     end
 end
 
+@testset "Precompile workload" begin
+    A = LinearInterpolation([1.0, 2.0, 3.0], [0.0, 1.0, 2.0])
+    @test A(0.5) == 1.5
+    @test DataInterpolations.derivative(A, 0.5) == 1.0
+    @test DataInterpolations.integral(A, 0.0, 1.0) == 1.5
+end
+
 @testset "Symbolics" begin
     u = 2.0collect(1:10)
     t = 1.0collect(1:10)
@@ -23,29 +30,34 @@ end
     @variables t x(t)
     substitute(A(t), Dict(t => x))
     t_val = 2.7
-    @test substitute(A(t), Dict(t => t_val)) == A(t_val)
-    @test substitute(B(A(t)), Dict(t => t_val)) == B(A(t_val))
-    @test substitute(A(B(A(t))), Dict(t => t_val)) == A(B(A(t_val)))
+    @test substitute(A(t), Dict(t => t_val); fold = Val(true)) == A(t_val)
+    @test substitute(B(A(t)), Dict(t => t_val); fold = Val(true)) == B(A(t_val))
+    @test substitute(A(B(A(t))), Dict(t => t_val); fold = Val(true)) == A(B(A(t_val)))
 end
 
 @testset "Type Inference" begin
     u = 2.0collect(1:10)
     t = 1.0collect(1:10)
+    tr = 1.0:10.0
     methods = [
         ConstantInterpolation, LinearInterpolation,
         QuadraticInterpolation, LagrangeInterpolation,
-        QuadraticSpline, CubicSpline, AkimaInterpolation
+        QuadraticSpline, CubicSpline, AkimaInterpolation,
     ]
+    # Construction and query must infer for both Vector and Range knots.
     @testset "$method" for method in methods
-        @inferred method(u, t)
+        A = @inferred method(u, t)
+        @inferred A(2.5)
+        Ar = @inferred method(u, tr)
+        @inferred Ar(2.5)
     end
     @testset "BSplineInterpolation" begin
-        @inferred BSplineInterpolation(u, t, 3, :Uniform, :Uniform)
-        @inferred BSplineInterpolation(u, t, 3, :ArcLen, :Average)
+        @inferred BSplineInterpolation(u, t, 3, :Uniform)
+        @inferred BSplineInterpolation(u, t, 3, :Average)
     end
     @testset "BSplineApprox" begin
-        @inferred BSplineApprox(u, t, 3, 5, :Uniform, :Uniform)
-        @inferred BSplineApprox(u, t, 3, 5, :ArcLen, :Average)
+        @inferred BSplineApprox(u, t, 3, 5, :Uniform)
+        @inferred BSplineApprox(u, t, 3, 5, :Average)
     end
     du = ones(10)
     ddu = zeros(10)
@@ -58,8 +70,10 @@ end
 
 @testset "Output Type" begin
     # Test consistency between eltype(u) and type of the output
-    u = Float32[-0.676367f0, 0.8449812f0, 1.2366607f0, -0.13347931f0, 1.9928657f0,
-        -0.63596356f0, 0.76009744f0, -0.30632544f0, 0.34649512f0, -0.3846099f0]
+    u = Float32[
+        -0.676367f0, 0.8449812f0, 1.2366607f0, -0.13347931f0, 1.9928657f0,
+        -0.63596356f0, 0.76009744f0, -0.30632544f0, 0.34649512f0, -0.3846099f0,
+    ]
     t = 0.1f0:0.1f0:1.0f0
     for extrapolation_flag in instances(ExtrapolationType.T)
         (extrapolation_flag == ExtrapolationType.None) && continue
