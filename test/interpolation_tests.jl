@@ -2454,17 +2454,27 @@ end
 end
 
 @testset "munge_data rejects offset t" begin
-    # `ConstantInterpolation` (and every other type) funnels through `munge_data`,
-    # which must reject a non-one-based `t` rather than silently misinterpreting
-    # its indices (https://github.com/SciML/DataInterpolations.jl, candidate 6).
     t = collect(1.0:10.0)
     u = sin.(t)
-    @test_throws ArgumentError DataInterpolations.munge_data(u, OffsetArray(t, 1))
-    @test_throws ArgumentError ConstantInterpolation(u, OffsetArray(t, 1))
-    @test_throws ArgumentError DataInterpolations.munge_data([u u]', OffsetArray(t, 1))
-    @test_throws ArgumentError DataInterpolations.munge_data(
-        reshape(vcat(u, u), 2, 1, 10), OffsetArray(t, 1)
-    )
+    for offset in (-1, 1)
+        t_offset = OffsetArray(t, offset)
+        @test_throws ArgumentError DataInterpolations.munge_data(u, t_offset)
+        @test_throws ArgumentError DataInterpolations.munge_data([u u]', t_offset)
+        @test_throws ArgumentError DataInterpolations.munge_data(
+            reshape(vcat(u, u), 2, 1, 10), t_offset
+        )
+        for T in (ConstantInterpolation, SmoothedConstantInterpolation, LinearInterpolation)
+            @test_throws ArgumentError T(u, t_offset)
+        end
+    end
+
+    # Filtering `missing` values re-indexes `u` and `t`, so offset inputs stay valid there.
+    um = Vector{Union{Missing, Float64}}(u)
+    um[4] = missing
+    ref = LinearInterpolation(um, t)(4.5)
+    @test LinearInterpolation(OffsetArray(um, -1), OffsetArray(t, -1))(4.5) == ref
+    Um = permutedims(hcat(um, um))
+    @test LinearInterpolation(OffsetArray(Um, 0, -1), OffsetArray(t, -1))(4.5) == [ref, ref]
 end
 
 @testset "user error" begin

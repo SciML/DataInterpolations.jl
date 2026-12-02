@@ -295,7 +295,6 @@ function munge_data(
         u::AbstractVector, t::AbstractVector;
         check_sorted = t, sorted_arg_name = ("second", "t")
     )
-    Base.require_one_based_indexing(t)
     length(t) == length(u) ||
         throw(ArgumentError("`u`, `t` length mismatch: length(t) ≠ length(u)"))
 
@@ -303,6 +302,7 @@ function munge_data(
     Tt = nonmissingtype(eltype(t))
 
     if Tu === eltype(u) && Tt === eltype(t)
+        Base.require_one_based_indexing(t)
         if !issorted(check_sorted; by = ForwardDiff.value)
             # there is likely an user error
             msg = "The $(sorted_arg_name[1]) argument (`$(sorted_arg_name[2])`), which is used for the interpolation domain, is not sorted."
@@ -323,13 +323,13 @@ function munge_data(
 end
 
 function munge_data(U::AbstractMatrix, t::AbstractVector)
-    Base.require_one_based_indexing(t)
     length(t) == size(U, 2) ||
         throw(ArgumentError("`u`, `t` length mismatch: length(t) ≠ size(U, 2)"))
 
     TU = nonmissingtype(eltype(U))
     Tt = nonmissingtype(eltype(t))
     if TU === eltype(U) && Tt === eltype(t)
+        Base.require_one_based_indexing(t)
         if !issorted(t; by = ForwardDiff.value)
             throw(
                 ArgumentError(
@@ -350,13 +350,13 @@ function munge_data(U::AbstractMatrix, t::AbstractVector)
 end
 
 function munge_data(U::AbstractArray{T, N}, t) where {T, N}
-    Base.require_one_based_indexing(t)
     length(t) == size(U, N) ||
         throw(ArgumentError("`u`, `t` length mismatch: length(t) ≠ size(U, N)"))
 
     TU = nonmissingtype(eltype(U))
     Tt = nonmissingtype(eltype(t))
     if TU === eltype(U) && Tt === eltype(t)
+        Base.require_one_based_indexing(t)
         if !issorted(t; by = ForwardDiff.value)
             throw(
                 ArgumentError(
