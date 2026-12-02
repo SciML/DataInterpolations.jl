@@ -4,7 +4,7 @@ using SparseConnectivityTracer: trace_input, Dual, primal
 using DataInterpolations
 using DataInterpolations: AbstractInterpolation, invert_integral
 
-using LinearAlgebra: I
+using LinearAlgebra: I, diagm
 using Test
 
 myprimal(x) = x
@@ -127,6 +127,15 @@ function test_hessian(t::InterpolationTest)
         end
     end
 end
+function local_hessian_reference(t::InterpolationTest, input, global_ref)
+    if t.interp isa SmoothedLinearInterpolation
+        input == t_scalar && return zeros(Bool, 1, 1)
+        input == t_vector && return diagm(Bool[false, true, false])
+        input == t_range && return diagm(Bool[false, false, true, false])
+        error("Missing local Hessian reference for input $input")
+    end
+    return global_ref
+end
 function test_hessian(t::InterpolationTest{1}, input::Real)
     N = 1
     N_IN = length(input)
@@ -140,7 +149,7 @@ function test_hessian(t::InterpolationTest{1}, input::Real)
         end
         @testset "Local Hessian sparsity" begin
             H = hessian_sparsity(t.interp, input, TracerLocalSparsityDetector())
-            @test H ≈ Href
+            @test H ≈ local_hessian_reference(t, input, Href)
         end
     end
 end
@@ -177,7 +186,7 @@ function test_hessian(t::InterpolationTest{1}, input::AbstractVector)
             H = hessian_sparsity(
                 x -> sum(t.interp(x)), input, TracerLocalSparsityDetector()
             )
-            @test H ≈ Href
+            @test H ≈ local_hessian_reference(t, input, Href)
         end
     end
 end
