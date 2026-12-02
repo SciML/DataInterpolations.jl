@@ -402,8 +402,10 @@ function _integral(
     t1_rel = (t1 - tᵢ) / hᵢ
     t2_rel = (t2 - tᵢ) / hᵢ
     Δt = t2 - t1
-    return @. Δt *
-        (α * (t2_rel^2 + t1_rel * t2_rel + t1_rel^2) / 3 + β * (t2_rel + t1_rel) / 2 + uᵢ)
+    return @. Δt * (
+        ((α * t2_rel) * t2_rel + (α * t1_rel) * t2_rel + (α * t1_rel) * t1_rel) / 3 +
+            β * (t2_rel + t1_rel) / 2 + uᵢ
+    )
 end
 
 function _integral(

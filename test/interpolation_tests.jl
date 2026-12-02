@@ -1483,6 +1483,20 @@ end
         end
         A = QuadraticSpline([u u .+ 1]', t)
         @test DataInterpolations.integral(A, 0.1, 2.5) ≈ (F(2.5) - F(0.1)) .+ [0.0, 2.4]
+
+        # Small bounds on a wide segment, and a wide extension past a narrow one,
+        # stay exact for a constant spline
+        for cache_parameters in (false, true)
+            A = QuadraticSpline(
+                Rational{Int32}[1, 1], Rational{Int32}[0, 60]; cache_parameters
+            )
+            @test DataInterpolations.integral(A, Rational{Int32}(1, 1000)) == 1 // 1000
+            A = QuadraticSpline(
+                Float16[1, 1], Float16[0, 1 / 512];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, Float16(1)) === Float16(1)
+        end
     end
 
     @testset "AbstractMatrix" begin
