@@ -70,6 +70,12 @@ end
         @test @inferred(A([t_eval])) == [2.0u"m"]
         @test A([t_eval]) isa Vector{typeof(2.0u"m")}
     end
+
+    A = ConstantInterpolation(u_un, t_un; extrapolation = ExtrapolationType.Linear)
+    for t_eval in (0.0u"s", 3.0u"s")
+        @test DataInterpolations.derivative(A, t_eval) === 0.0u"m/s"
+        @test DataInterpolations.derivative(A, t_eval, 2) === 0.0u"m/s^2"
+    end
 end
 
 @testset "Linear Interpolation with Unitful" begin
@@ -179,9 +185,7 @@ end
         end
     end
 
-    # Outside the data the extrapolated function is constant, so the derivative is zero for
-    # every order. `Linear` used to evaluate the derivative at the boundary knot, which is
-    # `NaN` for a `ConstantInterpolation`.
+    # These queries lie strictly inside constant segments in every tested extrapolation mode.
     for dir in (:left, :right),
             extrapolation_type in instances(ExtrapolationType.T)
 
@@ -198,6 +202,25 @@ end
                 end
             end
         end
+    end
+
+    # The derivative keeps the sample type outside the data.
+    A = ConstantInterpolation(
+        Float32[1, 4, 9], [0.0, 1.0, 3.0]; extrapolation = ExtrapolationType.Extension
+    )
+    for t_eval in (-1.0, 4.0), order in (1, 2)
+        @test DataInterpolations.derivative(A, t_eval, order) === 0.0f0
+    end
+    A = ConstantInterpolation(
+        [1, 4, 9], [0.0, 1.0, 3.0]; extrapolation = ExtrapolationType.Linear
+    )
+    A_mat = ConstantInterpolation(
+        [1 4 9; 2 3 1], [0.0, 1.0, 3.0]; extrapolation = ExtrapolationType.Linear
+    )
+    for t_eval in (-1.0, 4.0)
+        @test DataInterpolations.derivative(A, t_eval) === 0
+        @test DataInterpolations.derivative(A_mat, t_eval) == [0, 0]
+        @test eltype(DataInterpolations.derivative(A_mat, t_eval)) == Int
     end
 end
 

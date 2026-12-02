@@ -59,6 +59,22 @@ function _zero_derivative(A)
     return @. zero(u₁ / t₁)
 end
 
+function _linear_extrapolation_derivative(A, t, idx, order)
+    return (order == 1) ? _derivative(A, t, idx) : _zero_derivative(A)
+end
+
+# `ConstantInterpolation` extrapolates `Linear` with the boundary value, so the slope is
+# zero, not the `NaN` derivative at the boundary knot.
+function _linear_extrapolation_derivative(A::ConstantInterpolation, t, idx, order)
+    u₁ = _first(A.u)
+    t₁ = first(A.t)
+    return if t₁ isa Real && order == 1
+        zero(u₁)
+    else
+        @. zero(u₁ / oneunit(t₁)^order)
+    end
+end
+
 function _extrapolate_derivative_left(A, t, order)
     (; extrapolation_left) = A
     return if extrapolation_left == ExtrapolationType.None
@@ -66,7 +82,7 @@ function _extrapolate_derivative_left(A, t, order)
     elseif extrapolation_left == ExtrapolationType.Constant
         _zero_derivative(A)
     elseif extrapolation_left == ExtrapolationType.Linear
-        (order == 1) ? _derivative(A, first(A.t), 1) : _zero_derivative(A)
+        _linear_extrapolation_derivative(A, first(A.t), 1, order)
     elseif extrapolation_left == ExtrapolationType.Extension
         (order == 1) ? _derivative(A, t, length(A.t)) :
             ForwardDiff.derivative(
@@ -74,13 +90,7 @@ function _extrapolate_derivative_left(A, t, order)
                     _derivative(A, t, length(A.t))
                 end, t
             )
-    else
-        _extrapolate_derivative_other_left(A, t, order, extrapolation_left)
-    end
-end
-
-function _extrapolate_derivative_other_left(A, t, order, extrapolation_left)
-    return if extrapolation_left == ExtrapolationType.Periodic
+    elseif extrapolation_left == ExtrapolationType.Periodic
         t_, _ = transformation_periodic(A, t)
         (order == 1) ? _derivative(A, t_, A.iguesser) :
             ForwardDiff.derivative(
@@ -88,7 +98,8 @@ function _extrapolate_derivative_other_left(A, t, order, extrapolation_left)
                     _derivative(A, t, A.iguesser)
                 end, t_
             )
-    elseif extrapolation_left == ExtrapolationType.Reflective
+    else
+        # extrapolation_left == ExtrapolationType.Reflective
         t_, n = transformation_reflective(A, t)
         sign = isodd(n) ? -1 : 1
         (order == 1) ? sign * _derivative(A, t_, A.iguesser) :
@@ -97,8 +108,6 @@ function _extrapolate_derivative_other_left(A, t, order, extrapolation_left)
                     sign * _derivative(A, t, A.iguesser)
                 end, t_
             )
-    else
-        throw(ExtrapolationNotImplementedError())
     end
 end
 
@@ -109,7 +118,7 @@ function _extrapolate_derivative_right(A, t, order)
     elseif extrapolation_right == ExtrapolationType.Constant
         _zero_derivative(A)
     elseif extrapolation_right == ExtrapolationType.Linear
-        (order == 1) ? _derivative(A, last(A.t), length(A.t)) : _zero_derivative(A)
+        _linear_extrapolation_derivative(A, last(A.t), length(A.t), order)
     elseif extrapolation_right == ExtrapolationType.Extension
         (order == 1) ? _derivative(A, t, length(A.t)) :
             ForwardDiff.derivative(
@@ -117,13 +126,7 @@ function _extrapolate_derivative_right(A, t, order)
                     _derivative(A, t, length(A.t))
                 end, t
             )
-    else
-        _extrapolate_derivative_other_right(A, t, order, extrapolation_right)
-    end
-end
-
-function _extrapolate_derivative_other_right(A, t, order, extrapolation_right)
-    return if extrapolation_right == ExtrapolationType.Periodic
+    elseif extrapolation_right == ExtrapolationType.Periodic
         t_, _ = transformation_periodic(A, t)
         (order == 1) ? _derivative(A, t_, A.iguesser) :
             ForwardDiff.derivative(
@@ -131,7 +134,8 @@ function _extrapolate_derivative_other_right(A, t, order, extrapolation_right)
                     _derivative(A, t, A.iguesser)
                 end, t_
             )
-    elseif extrapolation_right == ExtrapolationType.Reflective
+    else
+        # extrapolation_right == ExtrapolationType.Reflective
         t_, n = transformation_reflective(A, t)
         sign = iseven(n) ? -1 : 1
         (order == 1) ? sign * _derivative(A, t_, A.iguesser) :
@@ -140,40 +144,6 @@ function _extrapolate_derivative_other_right(A, t, order, extrapolation_right)
                     sign * _derivative(A, t, A.iguesser)
                 end, t_
             )
-    else
-        throw(ExtrapolationNotImplementedError())
-    end
-end
-
-# `ConstantInterpolation` extrapolates with the boundary value for `Constant`, `Linear` and
-# `Extension` alike (see `_extrapolate_left`/`_extrapolate_right`), so the derivative there
-# is zero. The generic `Linear` branch evaluates `_derivative` at the boundary knot, which
-# is `NaN` for a `ConstantInterpolation`.
-function _extrapolate_derivative_left(A::ConstantInterpolation, t, order)
-    (; extrapolation_left) = A
-    return if extrapolation_left == ExtrapolationType.None
-        throw(LeftExtrapolationError())
-    elseif extrapolation_left in (
-            ExtrapolationType.Constant, ExtrapolationType.Linear,
-            ExtrapolationType.Extension,
-        )
-        _zero_derivative(A)
-    else
-        _extrapolate_derivative_other_left(A, t, order, extrapolation_left)
-    end
-end
-
-function _extrapolate_derivative_right(A::ConstantInterpolation, t, order)
-    (; extrapolation_right) = A
-    return if extrapolation_right == ExtrapolationType.None
-        throw(RightExtrapolationError())
-    elseif extrapolation_right in (
-            ExtrapolationType.Constant, ExtrapolationType.Linear,
-            ExtrapolationType.Extension,
-        )
-        _zero_derivative(A)
-    else
-        _extrapolate_derivative_other_right(A, t, order, extrapolation_right)
     end
 end
 
