@@ -1512,7 +1512,12 @@ end
                 Float16[0, 567, 1156], Float16[0, 1, 2];
                 extrapolation = ExtrapolationType.Extension, cache_parameters
             )
-            @test isfinite(DataInterpolations.integral(A, -Float16(77.2), Float16(0)))
+            @test DataInterpolations.integral(A, -Float16(77.2), Float16(0)) ===
+                Float16(367579225 // 12288)
+            h = Float16(1 / 128)
+            A = QuadraticSpline(Float16[1024, 1528, 5104], Float16[0, h, 2h]; cache_parameters)
+            @test DataInterpolations.integral(A, Float16(0), h) === Float16(7.96875)
+            @test DataInterpolations.integral(A, h, Float16(0)) === Float16(-7.96875)
 
             # Rational integrals stay exact with integer times and narrow intervals
             A = QuadraticSpline([1 // 7, 2 // 7], [0, 1]; cache_parameters)
@@ -1530,6 +1535,12 @@ end
             A = QuadraticSpline([1.0, 3.0], [t0, t0 + 1]; cache_parameters)
             @test DataInterpolations.integral(A, t0, t0 + 1) === 2.0
             @test DataInterpolations.integral(A, t0 + 1, t0) === -2.0
+            A = QuadraticSpline(
+                [0.0, 48.0, 243.0, 432.0],
+                Int64[0, 4_000_000_000, 9_000_000_000, 12_000_000_000]; cache_parameters
+            )
+            @test DataInterpolations.integral(A, 0, 12_000_000_000) ≈ 1.728e12 rtol = 16eps()
+            @test DataInterpolations.integral(A, 4_000_000_000, 9_000_000_000) ≈ 6.65e11 rtol = 16eps()
         end
     end
 
