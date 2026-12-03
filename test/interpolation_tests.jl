@@ -1496,6 +1496,25 @@ end
                 extrapolation = ExtrapolationType.Extension, cache_parameters
             )
             @test DataInterpolations.integral(A, Float16(1)) === Float16(1)
+
+            # Bounds normalized by a narrow segment overflow Float16
+            A = QuadraticSpline(
+                Float16[1, 1], Float16[0, 1 / 1024];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, Float16(0), Float16(100)) === Float16(100)
+            @test DataInterpolations.integral(A, Float16(-100), Float16(0)) === Float16(100)
+            A = QuadraticSpline(
+                Float16[0, 1 / 1024], Float16[0, 1 / 1024];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, Float16(0), Float16(100)) === Float16(5000)
+            A = QuadraticSpline(
+                Float16[0, 567, 1156], Float16[0, 1, 2];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, -Float16(77.2), Float16(0)) ===
+                Float16(29920)
         end
     end
 
