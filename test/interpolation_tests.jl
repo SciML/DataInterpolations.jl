@@ -1541,6 +1541,10 @@ end
             )
             @test DataInterpolations.integral(A, 0, 12_000_000_000) ≈ 1.728e12 rtol = 16eps()
             @test DataInterpolations.integral(A, 4_000_000_000, 9_000_000_000) ≈ 6.65e11 rtol = 16eps()
+            t0 = Int64(1_700_000_000) // 1
+            A = QuadraticSpline([2.0, 2.0], [t0, t0 + 1 // 10_000_000]; cache_parameters)
+            @test DataInterpolations.integral(A, t0, t0 + 1 // 10_000_000) ≈ 2.0e-7
+            @test DataInterpolations.integral(A, t0 + 1 // 20_000_000) ≈ 1.0e-7
         end
     end
 

@@ -394,7 +394,8 @@ end
 
 # Normalized coordinates overflow Float16 and are inexact or overflow for integer and
 # rational times, so the QuadraticSpline integral computes them in a wider type and
-# converts the result back. Integer times are subtracted exactly before conversion.
+# converts the result back. Integer and rational times are subtracted exactly before
+# conversion.
 _coordinate_type(::Type) = nothing
 _coordinate_type(::Type{T}) where {T <: AbstractFloat} = T
 _coordinate_type(::Type{Float16}) = Float32
@@ -407,7 +408,10 @@ end
 _maybe_convert(x, ::Nothing) = x
 _maybe_convert(x, ::Type{C}) where {C} = convert(C, x)
 _difference(a, b, C) = _maybe_convert(a, C) - _maybe_convert(b, C)
-_difference(a::Integer, b::Integer, C) = _maybe_convert(widen(a) - widen(b), C)
+function _difference(a::Union{Integer, Rational}, b::Union{Integer, Rational}, C)
+    W = widen(promote_type(typeof(a), typeof(b)))
+    return _maybe_convert(W(a) - W(b), C)
+end
 
 function _integral(
         A::QuadraticSpline, idx::Number, t1::Number, t2::Number
