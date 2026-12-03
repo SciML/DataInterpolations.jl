@@ -34,17 +34,31 @@ DataInterpolations.derivative(A, 2.5)
 ```
 """
 @inline function derivative(A, t, order)
-    # Inlined into the caller, as the single runtime-order method used to be: as a separate
-    # call, a runtime `order` was up to 35% slower for a CubicSpline.
-    order == 1 && return derivative(A, t)
+    order == 1 && return _derivative_of_order(A, t, Val(1))
     order == 2 && return _derivative_of_order(A, t, Val(2))
     throw(DerivativeNotFoundError())
 end
 
-# The first derivative has its own method so that its order is known at compile time. With a
-# runtime `order`, every first-derivative call also inferred and compiled the ForwardDiff
-# second-derivative code below, in the interior and in each extrapolation branch.
-derivative(A, t) = _derivative_of_order(A, t, Val(1))
+# The default order goes through the three-argument method, so a `derivative(A, t, order)`
+# method added for other argument types also answers `derivative(A, t)`.
+derivative(A, t) = derivative(A, t, 1)
+
+# A static first order keeps ForwardDiff's second-derivative path out of inference. The
+# shortcut is limited to this package's interpolation types and Base's machine numbers, the
+# arguments for which no other package can own a three-argument method.
+const StaticFirstOrderInterpolation = Union{
+    LinearInterpolation, QuadraticInterpolation, LagrangeInterpolation,
+    AkimaInterpolation, ConstantInterpolation, SmoothedConstantInterpolation,
+    QuadraticSpline, CubicSpline, BSplineInterpolation, BSplineApprox,
+    CubicHermiteSpline, QuinticHermiteSpline, SmoothArcLengthInterpolation,
+}
+const MachineNumber = Union{
+    Float16, Float32, Float64, Int8, Int16, Int32, Int64, Int128,
+    UInt8, UInt16, UInt32, UInt64, UInt128,
+}
+function derivative(A::StaticFirstOrderInterpolation, t::MachineNumber)
+    return _derivative_of_order(A, t, Val(1))
+end
 
 function _derivative_of_order(A, t, order::Val)
     if t < first(A.t)

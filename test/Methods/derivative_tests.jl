@@ -509,6 +509,36 @@ end
     @test all(map(ti -> symfunc1(ti) == derivative(f, ti), ts))
     @test all(map(ti -> symfunc2(ti) == derivative(f, ti, 2), ts))
     @test_throws DataInterpolations.DerivativeNotFoundError symfunc3(ts[1])
+
+    # A symbolic interpolation, with the order given and with the default order.
+    A = QuadraticInterpolation([1.0, 4.0, 9.0, 16.0], [1.0, 2.0, 3.0, 4.0])
+    @variables s itp::typeof(A)
+    for d in (derivative(itp, s), derivative(itp, s, 1))
+        @test Symbolics.substitute(d, Dict(itp => A, s => 2.25); fold = Val(true)) == 4.5
+    end
+end
+
+# A time type and an interpolation type as another package could define them, each with a
+# three-argument `derivative` method only.
+struct Milliseconds <: Real
+    value::Float64
+end
+function DataInterpolations.derivative(
+        A::DataInterpolations.AbstractInterpolation, t::Milliseconds, order::Integer
+    )
+    return derivative(A, t.value / 1000, order) / 1000^order
+end
+struct Negated{T, I <: DataInterpolations.AbstractInterpolation{T}} <:
+    DataInterpolations.AbstractInterpolation{T}
+    itp::I
+end
+DataInterpolations.derivative(A::Negated, t, order) = -derivative(A.itp, t, order)
+
+@testset "Default order uses three-argument methods" begin
+    A = QuadraticInterpolation([0.0, 1.0, 4.0, 9.0], [0.0, 1.0, 2.0, 3.0])
+    @test derivative(A, 2.0) == derivative(A, 2.0, 1) == 4.0
+    @test derivative(A, Milliseconds(2000.0)) == derivative(A, Milliseconds(2000.0), 1) == 0.004
+    @test derivative(Negated(A), 2.0) == derivative(Negated(A), 2.0, 1) == -4.0
 end
 
 @testset "Jacobian tests" begin

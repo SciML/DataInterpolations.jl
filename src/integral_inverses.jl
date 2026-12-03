@@ -217,3 +217,11 @@ function _interpolate(
     end
     return A.u[idx] + (t - A.t[idx]) / A.itp.u[idx_]
 end
+
+# The integral inverses are defined after `StaticFirstOrderInterpolation`, so they get the
+# static first order of `derivative` here.
+function derivative(
+        A::Union{LinearInterpolationIntInv, ConstantInterpolationIntInv}, t::MachineNumber
+    )
+    return _derivative_of_order(A, t, Val(1))
+end
