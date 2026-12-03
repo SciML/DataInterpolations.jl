@@ -462,7 +462,12 @@ function _akima_slopes!(
             active = exact ? _akima_primal(w12) > zero(w12) : part
             s = ifelse(active, ifelse(w1 > w2, w1, w2), oneunit(w12))
             denominator = exact ? w1 / s + w2 / s : w12 / s
-            bw = (w1 / s * m[i + 1] + w2 / s * m[i + 2]) / ifelse(active, denominator, one(w12))
+            denom = ifelse(active, denominator, one(w12))
+            if exact
+                bw = (w1 / s / denom) * m[i + 1] + (w2 / s / denom) * m[i + 2]
+            else
+                bw = (w1 / s * m[i + 1] + w2 / s * m[i + 2]) / denom
+            end
             if exact
                 b[i] = ifelse(active, bw, bdefault)
             else
@@ -502,8 +507,10 @@ function _akima_init!(
         for i in 1:(n - 1)
             dt = _wide_diff(t[i + 1], t[i])
             dt = dt isa Integer ? float(dt) : dt
-            c[i] = (3 * m[i + 2] - 2 * b[i] - b[i + 1]) / dt
-            d[i] = (b[i] + b[i + 1] - 2 * m[i + 2]) / (dt * dt)
+            l = m[i + 2] - b[i]
+            r = m[i + 2] - b[i + 1]
+            c[i] = (2 * l + r) / dt
+            d[i] = -(l + r) / (dt * dt)
         end
     end
     return nothing

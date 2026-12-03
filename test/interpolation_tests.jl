@@ -1191,6 +1191,25 @@ end
             @test A.b[5] / scale ≈ -8 / 5 rtol = 4eps(T)
             @test A(T(4.5)) / scale ≈ -23 / 10 rtol = 4eps(T)
         end
+        for cached in (false, true), scale in Float16[3072, 4096]
+            u = Float16.([0; cumsum([0, 0, -4, 4, -4, 0, 4, -4, 4, -3, 0, 0])]) .* scale
+            for samples in (u, reshape(u, 1, :), [[x] for x in u])
+                A = AkimaInterpolation(samples, Float16.(0:12); tol = 1, cache_parameters = cached)
+                scalar = x -> x isa Number ? x : only(x)
+                @test scalar(DataInterpolations.derivative(A, Float16(4))) / scale ≈ -8 / 5 rtol = 4eps(Float16)
+                @test scalar(A(Float16(4.5))) / scale ≈ -23 / 10 rtol = 4eps(Float16)
+                @test scalar(DataInterpolations.derivative(A, Float16(4.5))) / scale ≈ -29 / 5 rtol = 4eps(Float16)
+            end
+        end
+        for cached in (false, true)
+            u = Float16[-40000, -40000, -40000, 0, 40000, 40000, 40000]
+            for samples in (u, reshape(u, 1, :), [[x] for x in u])
+                A = AkimaInterpolation(samples, Float16.(0:6); tol = 0, cache_parameters = cached)
+                scalar = x -> x isa Number ? x : only(x)
+                @test scalar(DataInterpolations.derivative(A, Float16(3))) ≈ Float16(40000)
+                @test scalar(A(Float16(3.5))) ≈ Float16(22500)
+            end
+        end
         u = Float32[0, 0, 0, 0, 2.0e-18, 5.0e-18, 8.0e-18, 1.0e35, 1.0e35, 1.0e35]
         @test AkimaInterpolation(u, Float32.(0:9); tol = 1.0e-50).b[4] ≈ 1.5f-18
         @test AkimaInterpolation(u, Float32.(0:9); tol = 0).b[4] == 0
