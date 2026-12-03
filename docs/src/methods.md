@@ -167,7 +167,7 @@ plot(A)
 
 ## Monotonic Makima Interpolation
 
-This is a `CubicHermiteSpline` with modified Akima slopes passed through a Fritsch–Carlson limiter, preserving monotonicity and keeping flat segments flat. Where the limiter leaves the slopes unchanged it matches makima; see [`MonotonicMakimaInterpolation`](@ref) for the algorithm.
+This is a `CubicHermiteSpline` with modified Akima slopes passed through a Fritsch–Carlson limiter, preserving monotonicity and keeping flat segments flat. Where the limiter leaves the slopes unchanged it matches makima mathematically; mixed input precisions can lead to different rounding; see [`MonotonicMakimaInterpolation`](@ref) for the algorithm.
 
 ```@example tutorial
 A = MonotonicMakimaInterpolation(u, t)

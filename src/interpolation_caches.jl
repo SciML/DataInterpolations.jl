@@ -1892,7 +1892,8 @@ A shape-preserving variant of the modified Akima (makima) interpolation. It is a
 monotonicity limiter. On every segment where the data is monotone the interpolant is
 monotone, it never overshoots the data (local extrema of the interpolant are at data
 points), and flat segments of the data stay flat. Where steps 2 and 3 below leave the
-slopes unchanged, the interpolant is identical to `AkimaInterpolation(u, t; modified = true)`.
+slopes unchanged, the interpolant matches `AkimaInterpolation(u, t; modified = true)`
+mathematically; mixed input precisions can lead to different rounding.
 
 With secants `s_k = (u[k + 1] - u[k]) / (t[k + 1] - t[k])`, the slope `d_i` at knot `i` is
 computed in three steps:
