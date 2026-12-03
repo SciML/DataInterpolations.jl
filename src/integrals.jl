@@ -392,12 +392,20 @@ function _integral(
         (α * (t2_rel^2 + t1_rel * t2_rel + t1_rel^2) / 3 + β * (t2_rel + t1_rel) / 2 + uᵢ)
 end
 
-# Bounds normalized by a narrow segment overflow Float16, so the QuadraticSpline
-# integral is computed in Float32 and rounded back to Float16.
-_widen_float16(x) = x
-_widen_float16(x::Float16) = Float32(x)
-_narrow_float16(x, ::Type) = x
-_narrow_float16(x, ::Type{Float16}) = Float16(x)
+# Normalized coordinates overflow Float16 and are inexact or overflow for integer and
+# rational times, so the QuadraticSpline integral computes them in a wider type and
+# converts the result back.
+_coordinate_type(::Type) = nothing
+_coordinate_type(::Type{T}) where {T <: AbstractFloat} = T
+_coordinate_type(::Type{Float16}) = Float32
+_coordinate_type(::Type{Rational{T}}) where {T} = Rational{widen(T)}
+_coordinate_type(::Type{Complex{T}}) where {T} = _coordinate_type(T)
+function _coordinate_type(::Type{ForwardDiff.Dual{Tag, T, N}}) where {Tag, T, N}
+    C = _coordinate_type(T)
+    return C === nothing ? nothing : ForwardDiff.Dual{Tag, C, N}
+end
+_maybe_convert(x, ::Nothing) = x
+_maybe_convert(x, ::Type{C}) where {C} = convert(C, x)
 
 function _integral(
         A::QuadraticSpline, idx::Number, t1::Number, t2::Number
@@ -405,18 +413,19 @@ function _integral(
     α, β = get_parameters(A, idx)
     uᵢ = _u_view(A.u, idx)
     T = promote_type(typeof(t2 - t1), eltype(A.t), eltype(α), eltype(β), eltype(uᵢ))
-    t1, t2 = _widen_float16(t1), _widen_float16(t2)
-    tᵢ = _widen_float16(A.t[idx])
-    hᵢ = _widen_float16(A.t[idx + 1]) - tᵢ
+    C = _coordinate_type(T)
+    R = C === nothing ? nothing : T
+    t1, t2, tᵢ, tᵢ₊₁ = _maybe_convert.((t1, t2, A.t[idx], A.t[idx + 1]), C)
+    hᵢ = tᵢ₊₁ - tᵢ
     t1_rel = (t1 - tᵢ) / hᵢ
     t2_rel = (t2 - tᵢ) / hᵢ
     Δt = t2 - t1
-    return @. _narrow_float16(
+    return @. _maybe_convert(
         Δt * (
             ((α * t2_rel) * t2_rel + (α * t1_rel) * t2_rel + (α * t1_rel) * t1_rel) / 3 +
                 β * (t2_rel + t1_rel) / 2 + uᵢ
         ),
-        T
+        R
     )
 end
 

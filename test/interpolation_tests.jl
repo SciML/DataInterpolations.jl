@@ -1515,6 +1515,37 @@ end
             )
             @test DataInterpolations.integral(A, -Float16(77.2), Float16(0)) ===
                 Float16(29920)
+
+            # Rational integrals stay exact with integer times and narrow intervals
+            A = QuadraticSpline([1 // 7, 2 // 7], [0, 1]; cache_parameters)
+            @test DataInterpolations.integral(A, 1) === 3 // 14
+            A = QuadraticSpline(Rational{Int32}[1, 1], Int32[0, 65537]; cache_parameters)
+            @test DataInterpolations.integral(A, Rational{Int32}(1, 32769)) === 1 // 32769
+
+            # Complex and dual Float16 results keep Float16
+            A = QuadraticSpline(ComplexF16[1 + 2im, 1 + 2im], Float16[0, 1]; cache_parameters)
+            @test DataInterpolations.integral(A, Float16(1)) === ComplexF16(1 + 2im)
+            A = QuadraticSpline(ComplexF16[1 1; 2im 2im], Float16[0, 1]; cache_parameters)
+            integral_u = DataInterpolations.integral(A, Float16(1))
+            @test integral_u == [1, 2im]
+            @test integral_u isa Vector{ComplexF16}
+            A = QuadraticSpline(
+                Float16[1, 1], Float16[0, 1 / 1024];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test ForwardDiff.derivative(
+                b -> DataInterpolations.integral(A, Float16(0), b), Float16(100)
+            ) === Float16(1)
+            @test ForwardDiff.derivative(
+                c -> DataInterpolations.integral(
+                    QuadraticSpline(
+                        c * Float16[1, 1], Float16[0, 1 / 1024];
+                        extrapolation = ExtrapolationType.Extension, cache_parameters
+                    ),
+                    Float16(0), Float16(100)
+                ),
+                Float16(1)
+            ) === Float16(100)
         end
     end
 
