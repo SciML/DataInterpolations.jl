@@ -327,15 +327,11 @@ function cubic_hermite_spline_parameters(du, u, t, idx)
     u₁ = _u_view(u, idx + 1)
     du₀ = _u_view(du, idx)
     du₁ = _u_view(du, idx + 1)
-    # Divide integer spacings in stages to avoid squaring overflow while
-    # retaining the promotion determined by the data and derivatives.
-    if Δt isa Integer
-        c₁ = ((_hermite_diff(u₁, u₀) - du₀ * Δt) / Δt) / Δt
-        c₂ = ((_hermite_diff(du₁, du₀) - 2c₁ * Δt) / Δt) / Δt
-    else
-        c₁ = (_hermite_diff(u₁, u₀) - du₀ * Δt) / Δt^2
-        c₂ = (_hermite_diff(du₁, du₀) - 2c₁ * Δt) / Δt^2
-    end
+    δu = _hermite_diff(u₁, u₀) - du₀ * Δt
+    # Promote the square as division would, retaining Rational/Float32 data types.
+    Δt² = Δt isa Integer ? (Δt * (one(eltype(δu)) / one(Δt)))^2 : Δt^2
+    c₁ = δu / Δt²
+    c₂ = (_hermite_diff(du₁, du₀) - 2c₁ * Δt) / Δt²
     return c₁, c₂
 end
 
