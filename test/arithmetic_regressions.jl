@@ -70,3 +70,23 @@ using Test, DataInterpolations, ForwardDiff, Unitful
         @test isequal(DataInterpolations.get_parameters(CubicHermiteSpline(u, u, t), 1), coefficients)
     end
 end
+
+@testset "Hermite integer-knot promotion" begin
+    for cached in (false, true)
+        A = CubicHermiteSpline([0//1, 2//3], [0//1, 1//1], [0, 3]; cache_parameters = cached)
+        @test A(1//1) === 1//9
+        @test DataInterpolations.derivative(A, 1//1) === 2//9
+        A = CubicHermiteSpline(Float32[0, 2/3], Float32[0, 1], [0, 3]; cache_parameters = cached)
+        @test A(Float32(1)) isa Float32
+        @test A(Float32(1)) ≈ Float32(1/9)
+    end
+end
+
+@testset "Mixed precision makima agreement" begin
+    u, t = Float16[1, 2, 3], [0.0, 3.0, 6.0]
+    for cached in (false, true)
+        A = MonotonicMakimaInterpolation(u, t; cache_parameters = cached)
+        B = AkimaInterpolation(u, t; modified = true, cache_parameters = cached)
+        @test A(5) ≈ B(5) rtol = eps(Float16)
+    end
+end
