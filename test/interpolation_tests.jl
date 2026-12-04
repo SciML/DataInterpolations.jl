@@ -1545,6 +1545,21 @@ end
             A = QuadraticSpline([2.0, 2.0], [t0, t0 + 1 // 10_000_000]; cache_parameters)
             @test DataInterpolations.integral(A, t0, t0 + 1 // 10_000_000) ≈ 2.0e-7
             @test DataInterpolations.integral(A, t0 + 1 // 20_000_000) ≈ 1.0e-7
+            q = t0 + 1 // 20_000_000
+            A = QuadraticSpline([0.0, 1.0], [t0, t0 + 1]; cache_parameters)
+            @test ForwardDiff.value(DataInterpolations.integral(A, ForwardDiff.Dual(q, one(q)))) ≈
+                1.25e-15
+            @test ForwardDiff.derivative(x -> DataInterpolations.integral(A, x), q) ≈ 5.0e-8
+
+            # Mixed signed and unsigned times
+            A = QuadraticSpline([1.0, 3.0], [-1, 0]; cache_parameters)
+            @test DataInterpolations.integral(A, -1, UInt(0)) === 2.0
+            @test DataInterpolations.integral(A, UInt(0), -1) === -2.0
+            @test DataInterpolations.integral(A, UInt(0)) === 2.0
+            A = QuadraticSpline(
+                [1.0, 2.0], UInt64[0, 1]; extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, -1 // 2, 0 // 1) === 0.375
         end
     end
 
