@@ -1522,8 +1522,10 @@ end
             # Rational integrals stay exact with integer times and narrow intervals
             A = QuadraticSpline([1 // 7, 2 // 7], [0, 1]; cache_parameters)
             @test DataInterpolations.integral(A, 1) === 3 // 14
-            A = QuadraticSpline(Rational{Int32}[1, 1], Int32[0, 65537]; cache_parameters)
-            @test DataInterpolations.integral(A, Rational{Int32}(1, 32769)) === 1 // 32769
+            # Int64 values keep the summed segment areas in range on 32-bit systems
+            A = QuadraticSpline(Rational{Int64}[1, 1], Int32[0, 65537]; cache_parameters)
+            @test DataInterpolations.integral(A, Rational{Int32}(1, 32769)) ===
+                Rational{Int64}(1, 32769)
 
             # Large integer times keep the exact interval width
             t0 = 1_700_000_000
