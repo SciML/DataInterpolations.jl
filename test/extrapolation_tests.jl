@@ -75,6 +75,7 @@ end
     for t_eval in (0.0u"s", 3.0u"s")
         @test DataInterpolations.derivative(A, t_eval) === 0.0u"m/s"
         @test DataInterpolations.derivative(A, t_eval, 2) === 0.0u"m/s^2"
+        @test DataInterpolations.derivative(A, t_eval, 2.0) === 0.0u"m/s^2"
     end
 end
 
@@ -209,6 +210,12 @@ end
         Float32[1, 4, 9], [0.0, 1.0, 3.0]; extrapolation = ExtrapolationType.Extension
     )
     for t_eval in (-1.0, 4.0), order in (1, 2)
+        @test DataInterpolations.derivative(A, t_eval, order) === 0.0f0
+    end
+    A = ConstantInterpolation(
+        Float32[1, 4, 9], Float32[0, 1, 3]; extrapolation = ExtrapolationType.Linear
+    )
+    for t_eval in (-1.0f0, 4.0f0), order in (1, 2, 1.0, 2.0)
         @test DataInterpolations.derivative(A, t_eval, order) === 0.0f0
     end
     A = ConstantInterpolation(

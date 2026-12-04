@@ -67,11 +67,11 @@ end
 # zero, not the `NaN` derivative at the boundary knot.
 function _linear_extrapolation_derivative(A::ConstantInterpolation, t, idx, order)
     u₁ = _first(A.u)
-    t₁ = first(A.t)
-    return if t₁ isa Real && order == 1
-        zero(u₁)
+    t₁ = oneunit(first(A.t))
+    return if order == 1
+        t₁ isa Real ? zero(u₁) : @. zero(u₁ / t₁)
     else
-        @. zero(u₁ / oneunit(t₁)^order)
+        @. zero(u₁ / t₁^2)
     end
 end
 
