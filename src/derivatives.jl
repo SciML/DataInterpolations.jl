@@ -33,15 +33,41 @@ DataInterpolations.derivative(A, 2.5)
 5.0
 ```
 """
-function derivative(A, t, order = 1)
-    (order ∉ (1, 2)) && throw(DerivativeNotFoundError())
+@inline function derivative(A, t, order)
+    order == 1 && return _derivative_of_order(A, t, Val(1))
+    order == 2 && return _derivative_of_order(A, t, Val(2))
+    throw(DerivativeNotFoundError())
+end
+
+# The default order goes through the three-argument method, so a `derivative(A, t, order)`
+# method added for other argument types also answers `derivative(A, t)`.
+derivative(A, t) = derivative(A, t, 1)
+
+# A static first order keeps ForwardDiff's second-derivative path out of inference. The
+# shortcut is limited to this package's interpolation types and Base's machine numbers, the
+# arguments for which no other package can own a three-argument method.
+const StaticFirstOrderInterpolation = Union{
+    LinearInterpolation, QuadraticInterpolation, LagrangeInterpolation,
+    AkimaInterpolation, ConstantInterpolation, SmoothedConstantInterpolation,
+    QuadraticSpline, CubicSpline, BSplineInterpolation, BSplineApprox,
+    CubicHermiteSpline, QuinticHermiteSpline, SmoothArcLengthInterpolation,
+}
+const MachineNumber = Union{
+    Float16, Float32, Float64, Int8, Int16, Int32, Int64, Int128,
+    UInt8, UInt16, UInt32, UInt64, UInt128,
+}
+function derivative(A::StaticFirstOrderInterpolation, t::MachineNumber)
+    return _derivative_of_order(A, t, Val(1))
+end
+
+function _derivative_of_order(A, t, order::Val)
     if t < first(A.t)
         _extrapolate_derivative_left(A, t, order)
     elseif t > last(A.t)
         _extrapolate_derivative_right(A, t, order)
     else
         iguess = A.iguesser
-        if order == 1
+        if order === Val(1)
             return _derivative(A, t, iguess)
         end
         return ForwardDiff.derivative(
@@ -66,9 +92,9 @@ function _extrapolate_derivative_left(A, t, order)
     elseif extrapolation_left == ExtrapolationType.Constant
         _zero_derivative(A)
     elseif extrapolation_left == ExtrapolationType.Linear
-        (order == 1) ? _derivative(A, first(A.t), 1) : _zero_derivative(A)
+        (order === Val(1)) ? _derivative(A, first(A.t), 1) : _zero_derivative(A)
     elseif extrapolation_left == ExtrapolationType.Extension
-        (order == 1) ? _derivative(A, t, length(A.t)) :
+        (order === Val(1)) ? _derivative(A, t, length(A.t)) :
             ForwardDiff.derivative(
                 t -> begin
                     _derivative(A, t, length(A.t))
@@ -76,7 +102,7 @@ function _extrapolate_derivative_left(A, t, order)
             )
     elseif extrapolation_left == ExtrapolationType.Periodic
         t_, _ = transformation_periodic(A, t)
-        (order == 1) ? _derivative(A, t_, A.iguesser) :
+        (order === Val(1)) ? _derivative(A, t_, A.iguesser) :
             ForwardDiff.derivative(
                 t -> begin
                     _derivative(A, t, A.iguesser)
@@ -86,7 +112,7 @@ function _extrapolate_derivative_left(A, t, order)
         # extrapolation_left == ExtrapolationType.Reflective
         t_, n = transformation_reflective(A, t)
         sign = isodd(n) ? -1 : 1
-        (order == 1) ? sign * _derivative(A, t_, A.iguesser) :
+        (order === Val(1)) ? sign * _derivative(A, t_, A.iguesser) :
             ForwardDiff.derivative(
                 t -> begin
                     sign * _derivative(A, t, A.iguesser)
@@ -102,9 +128,9 @@ function _extrapolate_derivative_right(A, t, order)
     elseif extrapolation_right == ExtrapolationType.Constant
         _zero_derivative(A)
     elseif extrapolation_right == ExtrapolationType.Linear
-        (order == 1) ? _derivative(A, last(A.t), length(A.t)) : _zero_derivative(A)
+        (order === Val(1)) ? _derivative(A, last(A.t), length(A.t)) : _zero_derivative(A)
     elseif extrapolation_right == ExtrapolationType.Extension
-        (order == 1) ? _derivative(A, t, length(A.t)) :
+        (order === Val(1)) ? _derivative(A, t, length(A.t)) :
             ForwardDiff.derivative(
                 t -> begin
                     _derivative(A, t, length(A.t))
@@ -112,7 +138,7 @@ function _extrapolate_derivative_right(A, t, order)
             )
     elseif extrapolation_right == ExtrapolationType.Periodic
         t_, _ = transformation_periodic(A, t)
-        (order == 1) ? _derivative(A, t_, A.iguesser) :
+        (order === Val(1)) ? _derivative(A, t_, A.iguesser) :
             ForwardDiff.derivative(
                 t -> begin
                     _derivative(A, t, A.iguesser)
@@ -122,7 +148,7 @@ function _extrapolate_derivative_right(A, t, order)
         # extrapolation_right == ExtrapolationType.Reflective
         t_, n = transformation_reflective(A, t)
         sign = iseven(n) ? -1 : 1
-        (order == 1) ? sign * _derivative(A, t_, A.iguesser) :
+        (order === Val(1)) ? sign * _derivative(A, t_, A.iguesser) :
             ForwardDiff.derivative(
                 t -> begin
                     sign * _derivative(A, t, A.iguesser)
@@ -293,15 +319,14 @@ end
 # since ForwardDiff's `Dual` equality compares partials too so the node check misses
 # under nested AD. Use the exact second differentiation matrix there instead; off-node,
 # the generic nested-autodiff path already works.
-function derivative(A::LagrangeInterpolation, t::Number, order::Int = 1)
-    (order ∉ (1, 2)) && throw(DerivativeNotFoundError())
+function _derivative_of_order(A::LagrangeInterpolation, t::Number, order::Val)
     if t < first(A.t)
         return _extrapolate_derivative_left(A, t, order)
     elseif t > last(A.t)
         return _extrapolate_derivative_right(A, t, order)
     end
     iguess = A.iguesser
-    order == 1 && return _derivative(A, t, iguess)
+    order === Val(1) && return _derivative(A, t, iguess)
     idx = _searchsortedfirst(A.t, t)
     !isnothing(idx) && return _lagrange_second_derivative_at_node(A, idx)
     return ForwardDiff.derivative(τ -> -_derivative(A, -τ, iguess), -t)
