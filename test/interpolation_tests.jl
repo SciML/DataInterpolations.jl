@@ -1513,7 +1513,7 @@ end
                 extrapolation = ExtrapolationType.Extension, cache_parameters
             )
             @test DataInterpolations.integral(A, -Float16(77.2), Float16(0)) ===
-                Float16(367579225 // 12288)
+                Float16(367579225 / 12288)
             h = Float16(1 / 128)
             A = QuadraticSpline(Float16[1024, 1528, 5104], Float16[0, h, 2h]; cache_parameters)
             @test DataInterpolations.integral(A, Float16(0), h) === Float16(7.96875)
