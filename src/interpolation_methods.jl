@@ -477,6 +477,33 @@ function _linear_eval_sorted!(
     return nothing
 end
 
+# Smoothed linear interpolation
+function _interpolate(A::SmoothedLinearInterpolation, t::Number, iguess)
+    idx = get_idx(A, t, iguess)
+
+    # Check against boundary points between linear and spline interpolation
+    left = (t < A.p.t_tilde[2idx])
+    right = (t > A.p.t_tilde[2idx + 1])
+
+    # Spline interpolation
+    if left && idx != 1
+        return U(A, t, idx)
+    end
+
+    if right && idx != length(A.u) - 1
+        return U(A, t, idx + 1)
+    end
+
+    # Linear interpolation
+    slope = A.p.slope[idx + 1]
+    if t == last(A.t)
+        return last(A.u) + slope * (t - last(A.t))
+    elseif idx == 1
+        return first(A.u) + slope * (t - first(A.t))
+    end
+    return A.p.u_tilde[2 * idx] + slope * (t - A.p.t_tilde[2 * idx])
+end
+
 # Quadratic Interpolation
 function _interpolate(A::QuadraticInterpolation, t::Number, iguess)
     idx = get_idx(A, t, iguess)

@@ -697,3 +697,7 @@ function _integral(A::SmoothArcLengthInterpolation, idx::Number, t1::Number, t2:
 
     return line_contribution .+ circle_contribution
 end
+
+function _integral(A::SmoothedLinearInterpolation, idx::Number, t1::Number, t2::Number)
+    throw(IntegralNotFoundError())
+end
