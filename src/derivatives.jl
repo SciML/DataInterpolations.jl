@@ -64,15 +64,14 @@ function _linear_extrapolation_derivative(A, t, idx, order)
 end
 
 # `ConstantInterpolation` extrapolates `Linear` with the boundary value, so the slope is
-# zero, not the `NaN` derivative at the boundary knot.
+# zero, not the `NaN` derivative at the boundary knot. Like that derivative, it is a dense
+# array for array samples.
 function _linear_extrapolation_derivative(A::ConstantInterpolation, t, idx, order)
     u₁ = _first(A.u)
     t₁ = oneunit(first(A.t))
-    return if order == 1
-        t₁ isa Real ? zero(u₁) : @. zero(u₁ / t₁)
-    else
-        @. zero(u₁ / t₁^2)
-    end
+    order == 1 || return @. zero(u₁ / t₁^2)
+    z = t₁ isa Real ? zero(eltype(u₁)) : zero(eltype(u₁)) / t₁
+    return u₁ isa AbstractArray ? fill(z, size(u₁)) : z
 end
 
 function _extrapolate_derivative_left(A, t, order)

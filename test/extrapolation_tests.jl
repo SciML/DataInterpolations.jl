@@ -1,6 +1,7 @@
 using DataInterpolations, Test
 using ForwardDiff
 using QuadGK
+using StaticArrays: SVector
 using Unitful
 
 function test_extrapolation(method, u, t)
@@ -228,6 +229,16 @@ end
         @test DataInterpolations.derivative(A, t_eval) === 0
         @test DataInterpolations.derivative(A_mat, t_eval) == [0, 0]
         @test eltype(DataInterpolations.derivative(A_mat, t_eval)) == Int
+    end
+    for dir in (:left, :right)
+        A = ConstantInterpolation(
+            [SVector(1, 2), SVector(4, 3), SVector(9, 1)], [0.0, 1.0, 3.0];
+            extrapolation = ExtrapolationType.Linear, dir
+        )
+        for t_eval in (-1.0, 4.0)
+            @test DataInterpolations.derivative(A, t_eval) isa Vector{Int}
+            @test DataInterpolations.derivative(A, t_eval) == [0, 0]
+        end
     end
 end
 
