@@ -1464,6 +1464,107 @@ end
     @test @inferred(output_dim(A)) == 2
     @test @inferred(output_size(A)) == (4, 3)
 
+    @testset "Integral on a non-uniform grid" begin
+        # A quadratic polynomial is reproduced exactly by the spline
+        f = x -> 1 + 2x - 3x^2
+        F = x -> x + x^2 - x^3
+        t = [0.0, 0.3, 1.0, 1.4, 3.0]
+        u = f.(t)
+        for cache_parameters in (false, true)
+            A = QuadraticSpline(u, t; cache_parameters)
+            for (a, b) in ((0.0, 0.3), (0.3, 1.0), (1.4, 3.0), (0.1, 2.5), (0.0, 3.0))
+                @test DataInterpolations.integral(A, a, b) ≈ F(b) - F(a)
+            end
+            @test DataInterpolations.integral(A, 2.0) ≈ F(2.0) - F(0.0)
+            A_ext = QuadraticSpline(
+                u, t; extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A_ext, -0.5, 3.5) ≈ F(3.5) - F(-0.5)
+        end
+        A = QuadraticSpline([u u .+ 1]', t)
+        @test DataInterpolations.integral(A, 0.1, 2.5) ≈ (F(2.5) - F(0.1)) .+ [0.0, 2.4]
+
+        # Small bounds on a wide segment, and a wide extension past a narrow one,
+        # stay exact for a constant spline
+        for cache_parameters in (false, true)
+            A = QuadraticSpline(
+                Rational{Int32}[1, 1], Rational{Int32}[0, 60]; cache_parameters
+            )
+            @test DataInterpolations.integral(A, Rational{Int32}(1, 1000)) == 1 // 1000
+            A = QuadraticSpline(
+                Float16[1, 1], Float16[0, 1 / 512];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, Float16(1)) === Float16(1)
+
+            A = QuadraticSpline(
+                Float16[1, 1], Float16[0, 1 / 1024];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, Float16(0), Float16(100)) === Float16(100)
+            @test DataInterpolations.integral(A, Float16(-100), Float16(0)) === Float16(100)
+            A = QuadraticSpline(
+                Float16[0, 1 / 1024], Float16[0, 1 / 1024];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, Float16(0), Float16(100)) === Float16(5000)
+            A = QuadraticSpline(
+                Float16[0, 567, 1156], Float16[0, 1, 2];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, -Float16(77.2), Float16(0)) ===
+                Float16(367579225 / 12288)
+            h = Float16(1 / 128)
+            A = QuadraticSpline(Float16[1024, 1528, 5104], Float16[0, h, 2h]; cache_parameters)
+            @test DataInterpolations.integral(A, Float16(0), h) === Float16(7.96875)
+            @test DataInterpolations.integral(A, h, Float16(0)) === Float16(-7.96875)
+
+            # Rational integrals stay exact with integer times and narrow intervals
+            A = QuadraticSpline([1 // 7, 2 // 7], [0, 1]; cache_parameters)
+            @test DataInterpolations.integral(A, 1) === 3 // 14
+            # Int64 values keep the summed segment areas in range on 32-bit systems
+            A = QuadraticSpline(Rational{Int64}[1, 1], Int32[0, 65537]; cache_parameters)
+            @test DataInterpolations.integral(A, Rational{Int32}(1, 32769)) ===
+                Rational{Int64}(1, 32769)
+
+            # Large integer times keep the exact interval width
+            t0 = 1_700_000_000
+            A = QuadraticSpline(Float32[2, 2], [t0, t0 + 65]; cache_parameters)
+            @test DataInterpolations.integral(A, t0 + 65) === 130.0f0
+            t0 = 1_700_000_000_000_000_000
+            A = QuadraticSpline([2.0, 2.0], [t0, t0 + 129]; cache_parameters)
+            @test DataInterpolations.integral(A, t0 + 129) === 258.0
+            A = QuadraticSpline([1.0, 3.0], [t0, t0 + 1]; cache_parameters)
+            @test DataInterpolations.integral(A, t0, t0 + 1) === 2.0
+            @test DataInterpolations.integral(A, t0 + 1, t0) === -2.0
+            A = QuadraticSpline(
+                [0.0, 48.0, 243.0, 432.0],
+                Int64[0, 4_000_000_000, 9_000_000_000, 12_000_000_000]; cache_parameters
+            )
+            @test DataInterpolations.integral(A, 0, 12_000_000_000) ≈ 1.728e12 rtol = 16eps()
+            @test DataInterpolations.integral(A, 4_000_000_000, 9_000_000_000) ≈ 6.65e11 rtol = 16eps()
+            t0 = Int64(1_700_000_000) // 1
+            A = QuadraticSpline([2.0, 2.0], [t0, t0 + 1 // 10_000_000]; cache_parameters)
+            @test DataInterpolations.integral(A, t0, t0 + 1 // 10_000_000) ≈ 2.0e-7
+            @test DataInterpolations.integral(A, t0 + 1 // 20_000_000) ≈ 1.0e-7
+            q = t0 + 1 // 20_000_000
+            A = QuadraticSpline([0.0, 1.0], [t0, t0 + 1]; cache_parameters)
+            @test ForwardDiff.value(DataInterpolations.integral(A, ForwardDiff.Dual(q, one(q)))) ≈
+                1.25e-15
+            @test ForwardDiff.derivative(x -> DataInterpolations.integral(A, x), q) ≈ 5.0e-8
+
+            # Mixed signed and unsigned times
+            A = QuadraticSpline([1.0, 3.0], [-1, 0]; cache_parameters)
+            @test DataInterpolations.integral(A, -1, UInt(0)) === 2.0
+            @test DataInterpolations.integral(A, UInt(0), -1) === -2.0
+            @test DataInterpolations.integral(A, UInt(0)) === 2.0
+            A = QuadraticSpline(
+                [1.0, 2.0], UInt64[0, 1]; extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, -1 // 2, 0 // 1) === 0.375
+        end
+    end
+
     @testset "AbstractMatrix" begin
         t = 0.1:0.1:1.0
         u2d = [sin.(t) cos.(t)]' |> collect
