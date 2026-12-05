@@ -73,9 +73,16 @@ end
 
 @testset "Hermite integer-knot promotion" begin
     for cached in (false, true)
-        A = CubicHermiteSpline([0 // 1, 2 // 3], [0 // 1, 1 // 1], [0, 3]; cache_parameters = cached)
-        @test A(1 // 1) === 1 // 9
-        @test DataInterpolations.derivative(A, 1 // 1) === 2 // 9
+        for T in (Int32, Int64)
+            A = CubicHermiteSpline(
+                Rational{T}[0, 2 // 3], Rational{T}[0, 1], T[0, 3];
+                cache_parameters = cached
+            )
+            @test A(1 // 1) == 1 // 9
+            @test A(1 // 1) isa Rational
+            @test DataInterpolations.derivative(A, 1 // 1) == 2 // 9
+            @test DataInterpolations.derivative(A, 1 // 1) isa Rational
+        end
         A = CubicHermiteSpline(Float32[0, 2 / 3], Float32[0, 1], [0, 3]; cache_parameters = cached)
         @test A(Float32(1)) isa Float32
         @test A(Float32(1)) ≈ Float32(1 / 9)
