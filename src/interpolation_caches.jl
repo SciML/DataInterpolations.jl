@@ -415,7 +415,8 @@ function _akima_slopes!(
                 w1 = abs(m[i + 3] - m[i + 2])
                 w2 = abs(m[i + 1] - m[i])
             end
-            w12 = w1 + w2
+            # Half-weight sums avoid floating overflow; rationals retain their scale.
+            w12 = T <: Rational ? w1 + w2 : w1 / 2 + w2 / 2
             wmax = ifelse(w12 > wmax, w12, wmax)
         end
         tol = oftype(one(T), 1.0e-9) * wmax
@@ -431,16 +432,17 @@ function _akima_slopes!(
                 w2 = abs(m[i + 1] - m[i])
                 bdefault = (m[i + 3] + m[i]) / 2
             end
-            w12 = w1 + w2
+            w12 = T <: Rational ? w1 + w2 : w1 / 2 + w2 / 2
             # Weights up to `tol / 2` are rounding noise and give `bdefault`, weights above
             # `tol` the weighted slope; the band between blends the two linearly so `b` is
             # continuous in `u`. Scaling by `s = max(w1, w2)` keeps `w * m` finite.
             # `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries.
             full = w12 > tol
-            part = 2 * w12 > tol
+            part = w12 > tol / 2
             s = ifelse(part, ifelse(w1 > w2, w1, w2), oneunit(w12))
-            bw = (w1 / s * m[i + 1] + w2 / s * m[i + 2]) / ifelse(part, w12 / s, one(w12))
-            λ = 2 * w12 / ifelse(part, tol, oneunit(tol)) - 1
+            denom = ifelse(part, w1 / s + w2 / s, one(w12))
+            bw = (w1 / s / denom) * m[i + 1] + (w2 / s / denom) * m[i + 2]
+            λ = 2 * (w12 / ifelse(part, tol, oneunit(tol))) - 1
             b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
         end
     end
@@ -463,9 +465,11 @@ function _akima_init!(
     @inbounds begin
         for i in 1:(n - 1)
             dt = _wide_diff(t[i + 1], t[i])
-            dt = dt isa Integer ? float(dt) : dt
-            c[i] = (3 * m[i + 2] - 2 * b[i] - b[i + 1]) / dt
-            d[i] = (b[i] + b[i + 1] - 2 * m[i + 2]) / (dt * dt)
+            dt = dt isa Integer && !(T <: Rational) ? float(dt) : dt
+            l = m[i + 2] - b[i]
+            r = m[i + 2] - b[i + 1]
+            c[i] = (2 * l + r) / dt
+            d[i] = -(l + r) / dt / dt
         end
     end
     return nothing
