@@ -1140,6 +1140,18 @@ end
     end
 
     @testset "Akima tolerance" begin
+        # Individual weights fit Float16, but their sum exceeds floatmax(Float16).
+        s = Float16[0, 0, -16000, 18000, -15000, 18500, 0, 0]
+        samples = Float16.(cumsum([0; s]))
+        knots = Float16.(0:8)
+        for cached in (false, true),
+                layout in (identity, u -> permutedims(hcat(u, u)), u -> [[v, v] for v in u]),
+                options in ((; tol = 0.5), (;))
+            u = layout(samples)
+            A = AkimaInterpolation(u, knots; cache_parameters = cached, options...)
+            reference = AkimaInterpolation(layout(Float64.(samples)), Float64.(knots); options...)
+            @test A.b ≈ reference.b rtol = sqrt(eps(Float16))
+        end
         for cached in (false, true),
                 u in (
                     Float16[-52, -36, 0, 36, 52],

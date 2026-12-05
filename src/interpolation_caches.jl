@@ -436,7 +436,8 @@ function _akima_slopes!(
                 w1 = abs(m[i + 3] - m[i + 2])
                 w2 = abs(m[i + 1] - m[i])
             end
-            w12 = w1 + w2
+            # Half-weight sums avoid floating overflow; rationals retain their scale.
+            w12 = T <: Rational ? w1 + w2 : w1 / 2 + w2 / 2
             wmax = ifelse(w12 > wmax, w12, wmax)
         end
         # Convert the product, so a tiny tolerance can still give a representable cutoff.
@@ -454,14 +455,14 @@ function _akima_slopes!(
                 w2 = abs(ml - mll)
                 bdefault = (m[i + 3] + m[i]) / 2
             end
-            w12 = w1 + w2
+            w12 = exact || T <: Rational ? w1 + w2 : w1 / 2 + w2 / 2
             # `ifelse` also supports symbolic entries. Guard zero primal weights
             # before division, retaining the secant partials in the fallback.
             full = _akima_primal(w12) > _akima_primal(cutoff)
             part = _akima_primal(w12) > _akima_primal(cutoff) / 2
             active = exact ? _akima_primal(w12) > zero(w12) : part
             s = ifelse(active, ifelse(w1 > w2, w1, w2), oneunit(w12))
-            denominator = exact ? w1 / s + w2 / s : w12 / s
+            denominator = w1 / s + w2 / s
             denom = ifelse(active, denominator, one(w12))
             bw = (w1 / s / denom) * m[i + 1] + (w2 / s / denom) * m[i + 2]
             if exact
