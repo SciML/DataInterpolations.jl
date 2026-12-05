@@ -59,6 +59,31 @@ function _zero_derivative(A)
     return @. zero(u₁ / t₁)
 end
 
+function _linear_extrapolation_derivative(A, t, idx, order)
+    return (order == 1) ? _derivative(A, t, idx) : _zero_derivative(A)
+end
+
+# `ConstantInterpolation` extrapolates `Linear` with the boundary value, so the slope is
+# zero, not the `NaN` derivative at the boundary knot. With plain number knots the zero has
+# the type and shape of that derivative: `zero(u₁)` for packed samples, and a zero of the
+# declared element type where `typed_nan` gives one. Other elements, and all elements with
+# Unitful knots, get their own zero so they keep their units.
+function _linear_extrapolation_derivative(A::ConstantInterpolation, t, idx, order)
+    u₁ = _first(A.u)
+    t₁ = oneunit(first(A.t))
+    order == 1 || return @. zero(u₁ / t₁^2)
+    dense = A.u isa Union{AbstractMatrix, AbstractVector{<:AbstractVector}}
+    z = if !(t₁ isa Real)
+        map(x -> zero(x / t₁), u₁)
+    elseif u₁ isa AbstractArray && !dense
+        zero(u₁)
+    else
+        T = eltype(dense ? u₁ : A.u)
+        map(x -> T <: Union{Integer, AbstractFloat} ? zero(T) : zero(x), u₁)
+    end
+    return dense ? convert(Array, z) : z
+end
+
 function _extrapolate_derivative_left(A, t, order)
     (; extrapolation_left) = A
     return if extrapolation_left == ExtrapolationType.None
@@ -66,7 +91,7 @@ function _extrapolate_derivative_left(A, t, order)
     elseif extrapolation_left == ExtrapolationType.Constant
         _zero_derivative(A)
     elseif extrapolation_left == ExtrapolationType.Linear
-        (order == 1) ? _derivative(A, first(A.t), 1) : _zero_derivative(A)
+        _linear_extrapolation_derivative(A, first(A.t), 1, order)
     elseif extrapolation_left == ExtrapolationType.Extension
         (order == 1) ? _derivative(A, t, length(A.t)) :
             ForwardDiff.derivative(
@@ -102,7 +127,7 @@ function _extrapolate_derivative_right(A, t, order)
     elseif extrapolation_right == ExtrapolationType.Constant
         _zero_derivative(A)
     elseif extrapolation_right == ExtrapolationType.Linear
-        (order == 1) ? _derivative(A, last(A.t), length(A.t)) : _zero_derivative(A)
+        _linear_extrapolation_derivative(A, last(A.t), length(A.t), order)
     elseif extrapolation_right == ExtrapolationType.Extension
         (order == 1) ? _derivative(A, t, length(A.t)) :
             ForwardDiff.derivative(
