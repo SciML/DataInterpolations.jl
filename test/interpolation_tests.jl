@@ -1128,6 +1128,32 @@ end
         @test maximum(abs, g) ≤ 1
     end
 
+    @testset "Akima Float16 weight sums" begin
+        secants = Float16[0, 0, -16000, 18000, -15000, 18500, 0, 0]
+        samples = Float16.(cumsum([0; secants]))
+        for cached in (false, true)
+            A = AkimaInterpolation(samples, Float16.(0:8); cache_parameters = cached)
+            @test A.b ≈ Float16[0, 0, 0, -4898, 1377, 6465, 0, 0, 0]
+        end
+    end
+
+    @testset "Akima subnormal weights" begin
+        g, e = floatmin(Float16), eps(Float16(0))
+        probes = (
+            (Float16[-2, -1, 0, g, 2g - e, 3g - 2e], Float16.(0:5), 1.75),
+            (
+                Float16[-2, -1, 0, 1, 2 - 2^-10, 3 - 2^-9],
+                Float16[-2, -1, 0, 16384, 32768, 49152], -0.25,
+            ),
+        )
+        for (samples, knots, query) in probes, cached in (false, true),
+                layout in (identity, u -> reshape(u, 1, :), u -> [[v] for v in u])
+            A = AkimaInterpolation(layout(samples), knots; cache_parameters = cached)
+            @test all(==(1), DataInterpolations.derivative(A, knots[3]))
+            @test all(==(-0.25), A(query))
+        end
+    end
+
     @testset "Akima slopes under extreme scaling" begin
         t = collect(1.0:7.0)
         u = [0.0, 1.0, 4.0, 9.0, 16.0, 20.0, 21.0]
