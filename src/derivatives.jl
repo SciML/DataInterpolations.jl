@@ -64,16 +64,24 @@ function _linear_extrapolation_derivative(A, t, idx, order)
 end
 
 # `ConstantInterpolation` extrapolates `Linear` with the boundary value, so the slope is
-# zero, not the `NaN` derivative at the boundary knot. Each element gets its own zero to
-# keep its units. Matrix storage and vectors of vectors get a dense array, like that
-# derivative.
+# zero, not the `NaN` derivative at the boundary knot. With plain number knots the zero has
+# the type and shape of that derivative: `zero(u₁)` for packed samples, and a zero of the
+# declared element type where `typed_nan` gives one. Other elements, and all elements with
+# Unitful knots, get their own zero so they keep their units.
 function _linear_extrapolation_derivative(A::ConstantInterpolation, t, idx, order)
     u₁ = _first(A.u)
     t₁ = oneunit(first(A.t))
     order == 1 || return @. zero(u₁ / t₁^2)
-    z = t₁ isa Real ? map(zero, u₁) : map(x -> zero(x / t₁), u₁)
-    return A.u isa Union{AbstractMatrix, AbstractVector{<:AbstractVector}} ?
-        convert(Array, z) : z
+    dense = A.u isa Union{AbstractMatrix, AbstractVector{<:AbstractVector}}
+    z = if !(t₁ isa Real)
+        map(x -> zero(x / t₁), u₁)
+    elseif u₁ isa AbstractArray && !dense
+        zero(u₁)
+    else
+        T = eltype(dense ? u₁ : A.u)
+        map(x -> T <: Union{Integer, AbstractFloat} ? zero(T) : zero(x), u₁)
+    end
+    return dense ? convert(Array, z) : z
 end
 
 function _extrapolate_derivative_left(A, t, order)

@@ -260,6 +260,28 @@ end
         @test DataInterpolations.derivative(A, t_eval) isa MMatrix{2, 2, Int, 4}
         @test DataInterpolations.derivative(A, t_eval) == [0 0; 0 0]
     end
+
+    # Abstractly typed integer samples give `Int` zeros, not zeros of the stored type.
+    u_int = Integer[0x01 0x04 0x09; 0x02 0x03 0x01]
+    A = ConstantInterpolation(
+        Integer[0x01, 0x04, 0x09], [0.0, 1.0, 3.0]; extrapolation = ExtrapolationType.Linear
+    )
+    A_packed = ConstantInterpolation(
+        SArray{Tuple{2, 2, 3}, Number}(Tuple(0x01:0x0c)), [0.0, 1.0, 3.0];
+        extrapolation = ExtrapolationType.Linear
+    )
+    for t_eval in (-1.0, 4.0)
+        @test DataInterpolations.derivative(A, t_eval) === 0
+        for u in (u_int, [view(u_int, :, i) for i in 1:3])
+            A_vec = ConstantInterpolation(
+                u, [0.0, 1.0, 3.0]; extrapolation = ExtrapolationType.Linear
+            )
+            @test DataInterpolations.derivative(A_vec, t_eval) isa Vector{Int}
+            @test DataInterpolations.derivative(A_vec, t_eval) == [0, 0]
+        end
+        @test DataInterpolations.derivative(A_packed, t_eval) isa MMatrix{2, 2, Int, 4}
+        @test DataInterpolations.derivative(A_packed, t_eval) == [0 0; 0 0]
+    end
 end
 
 @testset "Linear Interpolation" begin
