@@ -383,6 +383,9 @@ _akima_weight_value(x) = x
 _akima_weight_value(x::Float16) = Float32(x)
 _akima_weight_value(x::Complex{Float16}) = ComplexF32(x)
 
+# Share widening across both weight passes.
+_akima_weight_values(m, i) = _akima_weight_value.((m[i], m[i + 1], m[i + 2], m[i + 3]))
+
 _akima_sum_overflows(x) = false
 _akima_sum_overflows(x::AbstractFloat) = isinf(x)
 _akima_sum_overflows(x::ForwardDiff.Dual) = _akima_sum_overflows(ForwardDiff.value(x))
@@ -416,9 +419,9 @@ function _akima_slopes!(
 
         # First pass: maximum weight, used as the small-weight cutoff
         wmax = abs(_akima_weight_value(zero(T)))
-        overflow = false
+        wmax_half = zero(wmax)
         for i in 1:n
-            mll, ml, mr, mrr = _akima_weight_value.((m[i], m[i + 1], m[i + 2], m[i + 3]))
+            mll, ml, mr, mrr = _akima_weight_values(m, i)
             if modified
                 w1 = abs(mrr - mr) + abs(mrr / 2 + mr / 2)
                 w2 = abs(ml - mll) + abs(ml / 2 + mll / 2)
@@ -427,29 +430,18 @@ function _akima_slopes!(
                 w2 = abs(ml - mll)
             end
             w12 = w1 + w2
-            overflow |= _akima_sum_overflows(w12)
             wmax = ifelse(w12 > wmax, w12, wmax)
+            w12_half = w1 / 2 + w2 / 2
+            wmax_half = ifelse(w12_half > wmax_half, w12_half, wmax_half)
         end
-        # Only overflowing sums need a common half scale. Finite sums retain
-        # their smallest nonzero weights; rational arithmetic remains exact.
-        if overflow
-            wmax = zero(wmax)
-            for i in 1:n
-                mll, ml, mr, mrr = _akima_weight_value.((m[i], m[i + 1], m[i + 2], m[i + 3]))
-                w1 = abs(mrr - mr)
-                w2 = abs(ml - mll)
-                if modified
-                    w1 += abs(mrr / 2 + mr / 2)
-                    w2 += abs(ml / 2 + mll / 2)
-                end
-                wmax = max(wmax, w1 / 2 + w2 / 2)
-            end
-        end
-        tol = oftype(one(wmax), 1.0e-9) * wmax
+        # Finite sums retain their smallest nonzero weights. Only overflowing
+        # sums need a common half scale; rational arithmetic remains exact.
+        half = _akima_sum_overflows(wmax)
+        tol = oftype(one(wmax), 1.0e-9) * (half ? wmax_half : wmax)
 
         # Second pass: coefficients
         for i in 1:n
-            mll, ml, mr, mrr = _akima_weight_value.((m[i], m[i + 1], m[i + 2], m[i + 3]))
+            mll, ml, mr, mrr = _akima_weight_values(m, i)
             if modified
                 w1 = abs(mrr - mr) + abs(mrr / 2 + mr / 2)
                 w2 = abs(ml - mll) + abs(ml / 2 + mll / 2)
@@ -459,22 +451,17 @@ function _akima_slopes!(
                 w2 = abs(ml - mll)
                 bdefault = (m[i + 3] + m[i]) / 2
             end
-            w12 = w1 + w2
-            # Compare finite local sums at full scale even if a distant sum overflowed.
-            local_full_scale = overflow && !_akima_sum_overflows(w12)
-            if overflow && !local_full_scale
-                w12 = w1 / 2 + w2 / 2
-            end
+            w12 = half ? w1 / 2 + w2 / 2 : w1 + w2
             # Weights up to `tol / 2` are rounding noise and give `bdefault`, weights above
             # `tol` the weighted slope; the band between blends the two linearly so `b` is
             # continuous in `u`. Scaling by `s = max(w1, w2)` keeps `w * m` finite.
             # `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries.
-            full = w12 > tol * (local_full_scale ? 2 : 1)
-            part = w12 > tol / (local_full_scale ? 1 : 2)
+            full = w12 > tol
+            part = w12 > tol / 2
             s = ifelse(part, ifelse(w1 > w2, w1, w2), oneunit(w12))
             denom = ifelse(part, w1 / s + w2 / s, one(w12))
             bw = (w1 / s / denom) * m[i + 1] + (w2 / s / denom) * m[i + 2]
-            λ = (local_full_scale ? 1 : 2) * (w12 / ifelse(part, tol, oneunit(tol))) - 1
+            λ = 2 * (w12 / ifelse(part, tol, oneunit(tol))) - 1
             b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
         end
     end
