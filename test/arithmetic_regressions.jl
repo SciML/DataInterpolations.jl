@@ -1,0 +1,147 @@
+using Test, DataInterpolations, ForwardDiff, Unitful
+
+@testset "Integer arithmetic, promotion, and analytic oracles" begin
+    makima(u, t; kw...) = AkimaInterpolation(u, t; modified = true, kw...)
+    for cached in (false, true)
+        # Linear and quadratic oracles exercise signed/unsigned differences.
+        for ctor in (AkimaInterpolation, makima, PCHIPInterpolation, MonotonicMakimaInterpolation)
+            A = ctor(UInt8[250, 130, 10], [0, 1, 2]; cache_parameters = cached)
+            @test A(0.5) ≈ 190
+            @test A(1.5) ≈ 70
+        end
+        A = CubicHermiteSpline([480.0, 0.0, -480.0], Int8[-120, 120, -120], [0, 1, 2]; cache_parameters = cached)
+        @test A(0.5) ≈ 60
+        @test DataInterpolations.derivative(A, 0.5) ≈ 240
+        A = CubicHermiteSpline(UInt8[240, 0, 240], UInt8[0, 40, 80], [0, 1, 2]; cache_parameters = cached)
+        @test A(0.5) ≈ 50
+        # Use Int64 explicitly: this fixture also runs on 32-bit Julia.
+        h = Int64(2)^32
+        A = CubicHermiteSpline([0.0, 2 / h, 4 / h], [0.0, 1.0, 4.0], [0, h, 2h]; cache_parameters = cached)
+        @test A(h / 2) ≈ 0.25
+        @test DataInterpolations.derivative(A, h / 2) ≈ 1 / h
+        for ctor in (AkimaInterpolation, makima, MonotonicMakimaInterpolation)
+            A = ctor(Float16[0, 40000], Float16[0, 1]; cache_parameters = cached)
+            @test A(0.5) ≈ 20000
+        end
+        # First segment is x^3/20 after the sign pass and square limiter.
+        u, t = [0.0, 0.05, 1.0, 1.05, 1.1], [0.0, 1.0, 1.1, 2.1, 3.1]
+        A = MonotonicMakimaInterpolation(u, t; cache_parameters = cached)
+        @test A(0.5) ≈ 0.00625
+        @test DataInterpolations.derivative(A, 0.5) ≈ 0.0375
+    end
+
+    @test PCHIPInterpolation(Bool[0, 1, 0], [0.0, 1.0, 2.0])(0.5) == 0.75
+    @test CubicHermiteSpline([1.0, 1.0], Bool[0, 1], [0.0, 1.0])(0.5) == 0.5
+    for T in (Int128, UInt128)
+        @test PCHIPInterpolation(T[0, 1, 2], [0, 1, 2])(0.5) === 0.5
+        @test CubicHermiteSpline(ones(3), T[0, 1, 2], [0, 1, 2])(0.5) === 0.5
+    end
+    for samples in (UInt8[3, 2], Int8[-100, 100])
+        A = MonotonicMakimaInterpolation(samples, [0, 1])
+        @test A(1) == samples[end]
+        @test A(0.5) == (Int(first(samples)) + Int(last(samples))) / 2
+    end
+    # Preserve concrete Akima coefficient precision even with wider knot types.
+    for ctor in (AkimaInterpolation, makima), cached in (false, true)
+        A = ctor(Float32[0, 1, 4], [0.0, 1.0, 2.0]; cache_parameters = cached)
+        @test eltype(A.b) === eltype(A.c) === eltype(A.d) === Float32
+    end
+    # Both array layouts must inspect actual values, not their abstract eltype.
+    matrix = AbstractFloat[0 1 2; 0 big"1e400" big"2e400"]
+    nested = [AbstractFloat[matrix[:, i]...] for i in axes(matrix, 2)]
+    for u in (matrix, nested), ctor in (AkimaInterpolation, PCHIPInterpolation, MonotonicMakimaInterpolation)
+        @test ctor(u, [0, 1, 2])(0.5) ≈ BigFloat[0.5, big"5e399"]
+    end
+    @test PCHIPInterpolation(matrix, [0, 1, 2]; cache_parameters = true)(0.5) ≈ BigFloat[0.5, big"5e399"]
+    @test only(CubicHermiteSpline(reshape([-120.0, -120, -120], 1, :), reshape(UInt8[250, 130, 10], 1, :), [0, 1, 2])(0.5)) ≈ 190
+    @test AkimaInterpolation(BigFloat[1, 3], BigFloat[0, 3])(big"1.5") ≈ 2
+
+    u, t = [0.0, 0.05, 1.0, 1.05, 1.1], [0.0, 1.0, 1.1, 2.1, 3.1]
+    @test ForwardDiff.gradient(tt -> MonotonicMakimaInterpolation(u, tt)(0.5), t) ≈ [-0.01875, -0.01875, 0, 0, 0]
+    @test MonotonicMakimaInterpolation(u .* u"m", t .* u"s")(0.5u"s") ≈ 0.00625u"m"
+
+    # Fixed Float32/Float64 references preserve the original arithmetic order.
+    for (T, slopes, coefficients) in (
+            (Float32, Float32[0.35000002, 0.2076923, 0.04999997], (0.20000002f0, -0.100000024f0)),
+            (Float64, [0.3500000000000001, 0.20769230769230768, 0.0499999999999999], (0.20000000000000004, -0.10000000000000003)),
+        )
+        u, t = T[0.1, 0.4, 0.7], T[1, 2, 4]
+        @test isequal(DataInterpolations.du_PCHIP(u, t), slopes)
+        @test isequal(DataInterpolations.get_parameters(CubicHermiteSpline(u, u, t), 1), coefficients)
+    end
+end
+
+@testset "Hermite integer-knot promotion" begin
+    for cached in (false, true)
+        for T in (Int32, Int64)
+            A = CubicHermiteSpline(
+                Rational{T}[0, 2 // 3], Rational{T}[0, 1], T[0, 3];
+                cache_parameters = cached
+            )
+            @test A(1 // 1) == 1 // 9
+            @test A(1 // 1) isa Rational
+            @test DataInterpolations.derivative(A, 1 // 1) == 2 // 9
+            @test DataInterpolations.derivative(A, 1 // 1) isa Rational
+        end
+        A = CubicHermiteSpline(Float32[0, 2 / 3], Float32[0, 1], [0, 3]; cache_parameters = cached)
+        @test A(Float32(1)) isa Float32
+        @test A(Float32(1)) ≈ Float32(1 / 9)
+    end
+end
+
+@testset "Mixed precision makima agreement" begin
+    u, t = Float16[1, 2, 3], [0.0, 3.0, 6.0]
+    for cached in (false, true)
+        A = MonotonicMakimaInterpolation(u, t; cache_parameters = cached)
+        B = AkimaInterpolation(u, t; modified = true, cache_parameters = cached)
+        @test A(5) ≈ B(5) rtol = eps(Float16)
+    end
+end
+
+
+@testset "Knot promotion and exact Akima coefficients" begin
+    makima(u, t; kw...) = AkimaInterpolation(u, t; modified = true, kw...)
+    hermite(u, t; kw...) = CubicHermiteSpline(zero.(u), u, t; kw...)
+    for cached in (false, true)
+        for ctor in (AkimaInterpolation, makima, MonotonicMakimaInterpolation, PCHIPInterpolation, hermite),
+                u in (Float32[0, 1, 4], Float32[0 1 4; 0 1 4], [Float32[v, v] for v in (0, 1, 4)])
+            A = ctor(u, [0, 1, 2]; cache_parameters = cached)
+            for q in (0, 1, 2, 0.0, 1.0, 2.0, 0.001, 1.001)
+                T = q isa Integer ? Float32 : Float64
+                @test eltype(DataInterpolations.derivative(A, q)) === T
+                @test eltype(A(q)) === T
+            end
+        end
+        for u in (
+                [0 // 1, 1 // 1, 4 // 1, 9 // 1],
+                [0 // 1 1 // 1 4 // 1 9 // 1; 0 // 1 1 // 1 4 // 1 9 // 1],
+                [[v, v] for v in (0 // 1, 1 // 1, 4 // 1, 9 // 1)],
+            )
+            A = AkimaInterpolation(u, [0, 3, 6, 9]; cache_parameters = cached)
+            @test all(==(1 // 9), A(1))
+            @test all(==(1 // 9000000), A(1 // 1000))
+            @test all(==(1 // 4500), DataInterpolations.derivative(A, 1 // 1000))
+        end
+    end
+end
+
+@testset "Finite Float16 Akima weighted slopes" begin
+    s = Float16[0, 0, -16000, 18000, -15000, 18500, 0, 0]
+    samples = Float16.(cumsum([0; s]))
+    knots = Float16.(0:8)
+    for cached in (false, true),
+            layout in (identity, u -> permutedims(hcat(u, u)), u -> [[v, v] for v in u])
+        A = AkimaInterpolation(layout(samples), knots; cache_parameters = cached)
+        reference = AkimaInterpolation(layout(Float64.(samples)), Float64.(knots))
+        @test A.b ≈ reference.b rtol = sqrt(eps(Float16))
+    end
+    for cached in (false, true),
+            layout in (identity, u -> permutedims(hcat(u, u)), u -> [[v, v] for v in u])
+        A = AkimaInterpolation(
+            layout(Float16[-52, -36, 0, 36, 52]),
+            Float16.(0:4) ./ Float16(1024); cache_parameters = cached
+        )
+        @test all(==(36864), DataInterpolations.derivative(A, Float16(2 / 1024)))
+        @test all(==(18), A(2.5 / 1024))
+    end
+end

@@ -309,19 +309,34 @@ end
 
 function _derivative(A::AkimaInterpolation{<:AbstractVector{<:Number}}, t::Number, iguess)
     idx = get_idx(A, t, iguess; idx_shift = -1, side = :first)
-    j = min(idx, length(A.c))  # for smooth derivative at A.t[end]
-    wj = t - A.t[idx]
-    return @evalpoly wj A.b[idx] 2A.c[j] 3A.d[j]
+    @inbounds begin
+        j = min(idx, length(A.c))  # for smooth derivative at A.t[end]
+        wj = t - A.t[idx]
+        # A neighboring segment can have overflowing coefficients at a knot.
+        # Dual time queries still need the polynomial to retain its time partials.
+        if !(t isa ForwardDiff.Dual)
+            iszero(wj) && return A.b[idx] * one(wj)
+            t == A.t[idx + 1] && return A.b[idx + 1] * one(wj)
+        end
+        dw = wj * A.d[j]
+        return A.b[idx] + wj * (2 * (A.c[j] + dw) + dw)
+    end
 end
 
 function _derivative(A::AkimaInterpolation{<:AbstractArray}, t::Number, iguess)
     idx = get_idx(A, t, iguess; idx_shift = -1, side = :first)
-    j = min(idx, length(A.t) - 1)  # for smooth derivative at A.t[end]
-    wj = t - A.t[idx]
-    bᵢ = _u_view(A.b, idx)
-    cⱼ = _u_view(A.c, j)
-    dⱼ = _u_view(A.d, j)
-    return @. @evalpoly wj bᵢ 2cⱼ 3dⱼ
+    @inbounds begin
+        j = min(idx, length(A.t) - 1)  # for smooth derivative at A.t[end]
+        wj = t - A.t[idx]
+        bᵢ = _u_view(A.b, idx)
+        cⱼ = _u_view(A.c, j)
+        dⱼ = _u_view(A.d, j)
+        if !(t isa ForwardDiff.Dual)
+            iszero(wj) && return bᵢ .* one(wj)
+            t == A.t[idx + 1] && return _u_view(A.b, idx + 1) .* one(wj)
+        end
+        return @. bᵢ + wj * (2 * (cⱼ + wj * dⱼ) + wj * dⱼ)
+    end
 end
 
 function _derivative(A::ConstantInterpolation, t::Number, iguess)
