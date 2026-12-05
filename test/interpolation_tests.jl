@@ -1170,6 +1170,16 @@ end
             @test all(==(50), A(2.0^-11))
             @test all(==(102400), DataInterpolations.derivative(A, 2.0^-11))
             @test all(==(50 * 2.0^-10), DataInterpolations.integral(A, 0.0, 2.0^-10))
+            for K in (Float32, Float64)
+                D = AkimaInterpolation(
+                    layout(Float16[0, 100]), K[0, 2^-10];
+                    modified, cache_parameters = cached
+                )
+                @test eltype(first(D.b)) == K
+                @test eltype(D(K(2^-11))) == K
+                @test all(==(50), D(K(2^-11)))
+                @test all(==(102400), DataInterpolations.derivative(D, K(2^-11)))
+            end
             # A nonzero slope that would round to zero also needs wider storage.
             B = AkimaInterpolation(
                 layout(Float16[0, eps(Float16(0))]), Float16[0, 2];

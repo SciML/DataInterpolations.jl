@@ -399,11 +399,9 @@ function _akima_coefficient_type(u, t)
 end
 
 # Widen before subtraction and division on the two-point path.
-_akima_widen(x) = x
-_akima_widen(x::Union{AbstractFloat, Complex{<:AbstractFloat}}) = widen(x)
 _akima_secant(a, b, l, r) =
-    _wide_diff(_akima_widen(b), _akima_widen(a)) /
-    _wide_diff(_akima_widen(r), _akima_widen(l))
+    _wide_diff(_akima_weight_value(b), _akima_weight_value(a)) /
+    _wide_diff(_akima_weight_value(r), _akima_weight_value(l))
 
 # Float16 needs room for both subnormal weights and large sums.
 _akima_weight_value(x) = x
@@ -456,7 +454,7 @@ function _akima_slopes!(
 
         # First pass: maximum weight, used as the small-weight cutoff
         wmax = abs(_akima_weight_value(zero(T)))
-        overflow = false
+        wmax_half = zero(wmax)
         for i in 1:(exact ? 0 : n)
             mll, ml, mr, mrr = _akima_weight_value.(
                 (
@@ -471,30 +469,13 @@ function _akima_slopes!(
                 w2 = abs(ml - mll)
             end
             w12 = w1 + w2
-            overflow |= _akima_sum_overflows(w12)
             wmax = ifelse(w12 > wmax, w12, wmax)
+            w12_half = T <: Rational ? w12 : w1 / 2 + w2 / 2
+            wmax_half = ifelse(w12_half > wmax_half, w12_half, wmax_half)
         end
-        # Convert the product, so a tiny tolerance can still give a representable cutoff.
-        # Only overflowing sums need a common half scale. Finite sums retain
-        # their smallest nonzero weights; rational arithmetic remains exact.
-        if overflow
-            wmax = zero(wmax)
-            for i in 1:n
-                mll, ml, mr, mrr = _akima_weight_value.(
-                    (
-                        m[i], m[i + 1], m[i + 2], m[i + 3],
-                    )
-                )
-                w1 = abs(mrr - mr)
-                w2 = abs(ml - mll)
-                if modified
-                    w1 += abs(mrr / 2 + mr / 2)
-                    w2 += abs(ml / 2 + mll / 2)
-                end
-                wmax = max(wmax, w1 / 2 + w2 / 2)
-            end
-        end
-        cutoff = oftype(wmax, tol * wmax)
+        # Convert the product so a tiny tolerance can give a representable cutoff.
+        half = _akima_sum_overflows(wmax)
+        cutoff = oftype(wmax, tol * (half ? wmax_half : wmax))
 
         # Second pass: coefficients
         for i in 1:n
@@ -512,17 +493,11 @@ function _akima_slopes!(
                 w2 = abs(ml - mll)
                 bdefault = (m[i + 3] + m[i]) / 2
             end
-            w12 = w1 + w2
-            # A distant overflowing sum must not erase a tiny local weight.
-            # Compare finite local sums against the scaled cutoff instead.
-            local_full_scale = overflow && !_akima_sum_overflows(w12)
-            if overflow && !local_full_scale
-                w12 = w1 / 2 + w2 / 2
-            end
+            w12 = half ? w1 / 2 + w2 / 2 : w1 + w2
             # `ifelse` also supports symbolic entries. Guard zero primal weights
             # before division, retaining the secant partials in the fallback.
-            full = _akima_primal(w12) > _akima_primal(cutoff) * (local_full_scale ? 2 : 1)
-            part = _akima_primal(w12) > _akima_primal(cutoff) / (local_full_scale ? 1 : 2)
+            full = _akima_primal(w12) > _akima_primal(cutoff)
+            part = _akima_primal(w12) > _akima_primal(cutoff) / 2
             active = exact ? _akima_primal(w12) > zero(w12) : part
             s = ifelse(active, ifelse(w1 > w2, w1, w2), oneunit(w12))
             denominator = w1 / s + w2 / s
@@ -534,8 +509,7 @@ function _akima_slopes!(
                 # Only form the blend in its transition band. In particular a zero
                 # cutoff must not produce NaN partials through an unused division.
                 blend = part & !full
-                λ = (local_full_scale ? 1 : 2) *
-                    (ifelse(blend, w12, zero(w12)) / ifelse(blend, cutoff, oneunit(cutoff))) - 1
+                λ = 2 * (ifelse(blend, w12, zero(w12)) / ifelse(blend, cutoff, oneunit(cutoff))) - 1
                 b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
             end
         end
