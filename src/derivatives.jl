@@ -315,8 +315,8 @@ function _derivative(A::AkimaInterpolation{<:AbstractVector{<:Number}}, t::Numbe
         # A neighboring segment can have overflowing coefficients at a knot.
         # Dual time queries still need the polynomial to retain its time partials.
         if !(t isa ForwardDiff.Dual)
-            iszero(wj) && return A.b[idx] * one(wj / oneunit(wj))
-            t == A.t[idx + 1] && return A.b[idx + 1] * one(wj / oneunit(wj))
+            iszero(wj) && return A.b[idx] * one(wj)
+            t == A.t[idx + 1] && return A.b[idx + 1] * one(wj)
         end
         dw = wj * A.d[j]
         return A.b[idx] + wj * (2 * (A.c[j] + dw) + dw)
@@ -332,8 +332,8 @@ function _derivative(A::AkimaInterpolation{<:AbstractArray}, t::Number, iguess)
         cⱼ = _u_view(A.c, j)
         dⱼ = _u_view(A.d, j)
         if !(t isa ForwardDiff.Dual)
-            iszero(wj) && return bᵢ .* one(wj / oneunit(wj))
-            t == A.t[idx + 1] && return _u_view(A.b, idx + 1) .* one(wj / oneunit(wj))
+            iszero(wj) && return bᵢ .* one(wj)
+            t == A.t[idx + 1] && return _u_view(A.b, idx + 1) .* one(wj)
         end
         return @. bᵢ + wj * (2 * (cⱼ + wj * dⱼ) + wj * dⱼ)
     end

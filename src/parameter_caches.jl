@@ -307,8 +307,10 @@ end
 # Promote fixed-width integers before subtracting: promotion by the later division
 # is too late to prevent signed overflow or unsigned wraparound.
 _wide_diff(b, a) = b - a
-@inline function _wide_diff(b::Union{Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128},
-        a::Union{Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128})
+@inline function _wide_diff(
+        b::Union{Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128},
+        a::Union{Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128}
+    )
     # Preserve native arithmetic for the widest integers; widening them creates BigInt.
     (sizeof(b) == 16 || sizeof(a) == 16) && return b - a
     return signed(widen(b)) - signed(widen(a))

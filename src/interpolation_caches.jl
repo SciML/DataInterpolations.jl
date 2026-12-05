@@ -463,11 +463,7 @@ function _akima_slopes!(
             s = ifelse(active, ifelse(w1 > w2, w1, w2), oneunit(w12))
             denominator = exact ? w1 / s + w2 / s : w12 / s
             denom = ifelse(active, denominator, one(w12))
-            if exact
-                bw = (w1 / s / denom) * m[i + 1] + (w2 / s / denom) * m[i + 2]
-            else
-                bw = (w1 / s * m[i + 1] + w2 / s * m[i + 2]) / denom
-            end
+            bw = (w1 / s / denom) * m[i + 1] + (w2 / s / denom) * m[i + 2]
             if exact
                 b[i] = ifelse(active, bw, bdefault)
             else
@@ -506,11 +502,14 @@ function _akima_init!(
     @inbounds begin
         for i in 1:(n - 1)
             dt = _wide_diff(t[i + 1], t[i])
-            dt = dt isa Integer ? float(dt) : dt
+            # Rational coefficients need exact integer intervals. Other coefficients
+            # retain floating interval arithmetic for large fixed-width knots.
+            dt = dt isa Integer && !(T <: Rational) ? float(dt) : dt
             l = m[i + 2] - b[i]
             r = m[i + 2] - b[i + 1]
             c[i] = (2 * l + r) / dt
-            d[i] = -(l + r) / (dt * dt)
+            # Divide twice so an exact integer interval need not be squared.
+            d[i] = -(l + r) / dt / dt
         end
     end
     return nothing

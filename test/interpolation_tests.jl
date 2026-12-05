@@ -1140,6 +1140,17 @@ end
     end
 
     @testset "Akima tolerance" begin
+        for cached in (false, true),
+                u in (
+                    Float16[-52, -36, 0, 36, 52],
+                    Float16[-52 -36 0 36 52; -52 -36 0 36 52],
+                    [Float16[v, v] for v in (-52, -36, 0, 36, 52)],
+                )
+            t = Float16.(0:4) ./ Float16(1024)
+            A = AkimaInterpolation(u, t; tol = 0.5, cache_parameters = cached)
+            @test all(==(36864), DataInterpolations.derivative(A, t[3]))
+            @test all(==(18), A(2.5 / 1024))
+        end
         u, t = [0.0, 0, 0, 0, 2, 5, 8, 100, 100, 100], collect(0.0:9.0)
         # At knot 4 the weights are (1, 0), their global maximum sum is 92,
         # the weighted slope is 0, and the outer-secant mean is 3/2.
