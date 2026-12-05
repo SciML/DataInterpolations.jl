@@ -1,7 +1,7 @@
 using DataInterpolations, Test
 using ForwardDiff
 using QuadGK
-using StaticArrays: SVector
+using StaticArrays: MMatrix, SArray, SVector
 using Unitful
 
 function test_extrapolation(method, u, t)
@@ -77,6 +77,18 @@ end
         @test DataInterpolations.derivative(A, t_eval) === 0.0u"m/s"
         @test DataInterpolations.derivative(A, t_eval, 2) === 0.0u"m/s^2"
         @test DataInterpolations.derivative(A, t_eval, 2.0) === 0.0u"m/s^2"
+    end
+
+    # Each channel keeps its own units.
+    u_mixed = Number[1.0u"m" 4.0u"m" 9.0u"m"; 2.0u"K" 3.0u"K" 1.0u"K"]
+    for u in (u_mixed, [view(u_mixed, :, i) for i in 1:3])
+        A = ConstantInterpolation(
+            u, [0.0, 1.0, 3.0]u"s"; extrapolation = ExtrapolationType.Linear
+        )
+        for t_eval in (-1.0u"s", 4.0u"s")
+            @test all(iszero, DataInterpolations.derivative(A, t_eval))
+            @test unit.(DataInterpolations.derivative(A, t_eval)) == [u"m/s", u"K/s"]
+        end
     end
 end
 
@@ -239,6 +251,14 @@ end
             @test DataInterpolations.derivative(A, t_eval) isa Vector{Int}
             @test DataInterpolations.derivative(A, t_eval) == [0, 0]
         end
+    end
+    A = ConstantInterpolation(
+        SArray{Tuple{2, 2, 3}}(Tuple(1:12)), [0.0, 1.0, 3.0];
+        extrapolation = ExtrapolationType.Linear
+    )
+    for t_eval in (-1.0, 4.0)
+        @test DataInterpolations.derivative(A, t_eval) isa MMatrix{2, 2, Int, 4}
+        @test DataInterpolations.derivative(A, t_eval) == [0 0; 0 0]
     end
 end
 
