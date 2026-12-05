@@ -1140,6 +1140,45 @@ end
     end
 
     @testset "Akima tolerance" begin
+        # Retain the smallest weight for other floating precisions as well.
+        for T in (Float32, Float64, BigFloat)
+            g, e = floatmin(T), eps(T(0))
+            A = AkimaInterpolation(T[-2g, -g, 0, g, 2g - e, 3g - 2e], T.(0:5))
+            @test DataInterpolations.derivative(A, T(2)) == g
+        end
+        g, e = floatmin(Float16), eps(Float16(0))
+        probes = (
+            (Float16[-2, -1, 0, g, 2g - e, 3g - 2e], Float16.(0:5), 1.75),
+            (
+                Float16[-2, -1, 0, 1, 2 - 2^-10, 3 - 2^-9],
+                Float16[-2, -1, 0, 16384, 32768, 49152], -0.25,
+            ),
+        )
+        for (samples, knots, query) in probes, cached in (false, true),
+                layout in (identity, u -> reshape(u, 1, :), u -> [[v] for v in u]),
+                options in ((;), (; tol = 1.0e-9))
+            A = AkimaInterpolation(layout(samples), knots; cache_parameters = cached, options...)
+            @test all(==(1), DataInterpolations.derivative(A, knots[3]))
+            @test all(==(-0.25), A(query))
+        end
+        for cached in (false, true), modified in (false, true),
+                layout in (identity, u -> reshape(u, 1, :), u -> [[v] for v in u])
+            A = AkimaInterpolation(
+                layout(Float16[0, 100]), Float16[0, 2^-10];
+                modified, cache_parameters = cached
+            )
+            @test all(==(50), A(2.0^-11))
+            @test all(==(102400), DataInterpolations.derivative(A, 2.0^-11))
+            @test all(==(50 * 2.0^-10), DataInterpolations.integral(A, 0.0, 2.0^-10))
+            # A nonzero slope that would round to zero also needs wider storage.
+            B = AkimaInterpolation(
+                layout(Float16[0, eps(Float16(0))]), Float16[0, 2];
+                modified, cache_parameters = cached
+            )
+            @test all(==(Float64(eps(Float16(0))) / 2), DataInterpolations.derivative(B, 1.0))
+            C = AkimaInterpolation(layout(Float16[0, 2]), Float16[0, 1]; modified)
+            @test eltype(first(C.b)) == Float16
+        end
         # Individual weights fit Float16, but their sum exceeds floatmax(Float16).
         s = Float16[0, 0, -16000, 18000, -15000, 18500, 0, 0]
         samples = Float16.(cumsum([0; s]))
@@ -1196,12 +1235,14 @@ end
                 @test DataInterpolations.derivative(A, big"1.5") ≈ BigFloat(2) / 3
             end
             # Normalize before adding weights in exact mode.
-            A = AkimaInterpolation(
-                [0.0, 0.5, 1.0, 0.5, 0.0, 0.5, 1.0] .* 1.0e308, 1.0:7.0;
-                modified, tol = 0
-            )
-            @test A.b[4] ≈ -5.0e307
-            @test A(3.5) ≈ 8.125e307
+            for cutoff in (0, 1.0e-9)
+                A = AkimaInterpolation(
+                    [0.0, 0.5, 1.0, 0.5, 0.0, 0.5, 1.0] .* 1.0e308, 1.0:7.0;
+                    modified, tol = cutoff
+                )
+                @test A.b[4] ≈ -5.0e307
+                @test A(3.5) ≈ 8.125e307
+            end
         end
         # A common scale can erase the tiny secant that supplies the only weight.
         A = AkimaInterpolation([2.0e300, 1.0e300, 0.0, 1.0e-300, 1.0e-300], 0:4; tol = 0)

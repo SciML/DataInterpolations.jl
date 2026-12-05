@@ -383,12 +383,39 @@ end
 # Concrete noninteger samples retain Akima's original coefficient precision.
 function _akima_coefficient_type(u, t)
     U = eltype(u)
-    return isconcretetype(U) && !(U <: Integer) ? U : _akima_slope_type(u, t)
+    T = isconcretetype(U) && !(U <: Integer) ? U : _akima_slope_type(u, t)
+    if length(t) == 2 && T <: Union{Float16, Complex{Float16}}
+        values = collect(u)
+        dim = length(values) ÷ 2
+        for i in 1:dim
+            slope = _akima_secant(values[i], values[i + dim], t[1], t[2])
+            stored = convert(T, slope)
+            if (isfinite(slope) && !isfinite(stored)) || (!iszero(slope) && iszero(stored))
+                return promote_type(T, typeof(slope))
+            end
+        end
+    end
+    return T
 end
+
+# Widen before subtraction and division on the two-point path.
+_akima_widen(x) = x
+_akima_widen(x::Union{AbstractFloat, Complex{<:AbstractFloat}}) = widen(x)
+_akima_secant(a, b, l, r) =
+    _wide_diff(_akima_widen(b), _akima_widen(a)) /
+    _wide_diff(_akima_widen(r), _akima_widen(l))
+
+# Float16 needs room for both subnormal weights and large sums.
+_akima_weight_value(x) = x
+_akima_weight_value(x::Float16) = Float32(x)
+_akima_weight_value(x::Complex{Float16}) = ComplexF32(x)
 
 # Compare values rather than Dual partials at zero weights, including nested AD.
 _akima_primal(x) = x
 _akima_primal(x::ForwardDiff.Dual) = _akima_primal(ForwardDiff.value(x))
+_akima_sum_overflows(x) = false
+_akima_sum_overflows(x::AbstractFloat) = isinf(x)
+_akima_sum_overflows(x::ForwardDiff.Dual) = _akima_sum_overflows(ForwardDiff.value(x))
 
 # In-place scalar kernel for the Akima / makima knot slopes `b` (length n).
 # `m` is a length-(n+3) buffer that is filled with the padded divided differences:
@@ -412,7 +439,8 @@ function _akima_slopes!(
     n = length(u)
     @inbounds begin
         for i in 1:(n - 1)
-            m[i + 2] = _wide_diff(u[i + 1], u[i]) / _wide_diff(t[i + 1], t[i])
+            m[i + 2] = n == 2 ? _akima_secant(u[i], u[i + 1], t[i], t[i + 1]) :
+                _wide_diff(u[i + 1], u[i]) / _wide_diff(t[i + 1], t[i])
         end
         if n == 2
             # A single secant: its linear extrapolation is the secant itself, which
@@ -427,25 +455,54 @@ function _akima_slopes!(
         m[n + 3] = 2 * m[n + 2] - m[n + 1]
 
         # First pass: maximum weight, used as the small-weight cutoff
-        wmax = zero(T)
+        wmax = abs(_akima_weight_value(zero(T)))
+        overflow = false
         for i in 1:(exact ? 0 : n)
+            mll, ml, mr, mrr = _akima_weight_value.(
+                (
+                    m[i], m[i + 1], m[i + 2], m[i + 3],
+                )
+            )
             if modified
-                w1 = abs(m[i + 3] - m[i + 2]) + abs(m[i + 3] / 2 + m[i + 2] / 2)
-                w2 = abs(m[i + 1] - m[i]) + abs(m[i + 1] / 2 + m[i] / 2)
+                w1 = abs(mrr - mr) + abs(mrr / 2 + mr / 2)
+                w2 = abs(ml - mll) + abs(ml / 2 + mll / 2)
             else
-                w1 = abs(m[i + 3] - m[i + 2])
-                w2 = abs(m[i + 1] - m[i])
+                w1 = abs(mrr - mr)
+                w2 = abs(ml - mll)
             end
-            # Half-weight sums avoid floating overflow; rationals retain their scale.
-            w12 = T <: Rational ? w1 + w2 : w1 / 2 + w2 / 2
+            w12 = w1 + w2
+            overflow |= _akima_sum_overflows(w12)
             wmax = ifelse(w12 > wmax, w12, wmax)
         end
         # Convert the product, so a tiny tolerance can still give a representable cutoff.
+        # Only overflowing sums need a common half scale. Finite sums retain
+        # their smallest nonzero weights; rational arithmetic remains exact.
+        if overflow
+            wmax = zero(wmax)
+            for i in 1:n
+                mll, ml, mr, mrr = _akima_weight_value.(
+                    (
+                        m[i], m[i + 1], m[i + 2], m[i + 3],
+                    )
+                )
+                w1 = abs(mrr - mr)
+                w2 = abs(ml - mll)
+                if modified
+                    w1 += abs(mrr / 2 + mr / 2)
+                    w2 += abs(ml / 2 + mll / 2)
+                end
+                wmax = max(wmax, w1 / 2 + w2 / 2)
+            end
+        end
         cutoff = oftype(wmax, tol * wmax)
 
         # Second pass: coefficients
         for i in 1:n
-            mll, ml, mr, mrr = m[i], m[i + 1], m[i + 2], m[i + 3]
+            mll, ml, mr, mrr = _akima_weight_value.(
+                (
+                    m[i], m[i + 1], m[i + 2], m[i + 3],
+                )
+            )
             if modified
                 w1 = abs(mrr - mr) + abs(mrr / 2 + mr / 2)
                 w2 = abs(ml - mll) + abs(ml / 2 + mll / 2)
@@ -455,11 +512,17 @@ function _akima_slopes!(
                 w2 = abs(ml - mll)
                 bdefault = (m[i + 3] + m[i]) / 2
             end
-            w12 = exact || T <: Rational ? w1 + w2 : w1 / 2 + w2 / 2
+            w12 = w1 + w2
+            # A distant overflowing sum must not erase a tiny local weight.
+            # Compare finite local sums against the scaled cutoff instead.
+            local_full_scale = overflow && !_akima_sum_overflows(w12)
+            if overflow && !local_full_scale
+                w12 = w1 / 2 + w2 / 2
+            end
             # `ifelse` also supports symbolic entries. Guard zero primal weights
             # before division, retaining the secant partials in the fallback.
-            full = _akima_primal(w12) > _akima_primal(cutoff)
-            part = _akima_primal(w12) > _akima_primal(cutoff) / 2
+            full = _akima_primal(w12) > _akima_primal(cutoff) * (local_full_scale ? 2 : 1)
+            part = _akima_primal(w12) > _akima_primal(cutoff) / (local_full_scale ? 1 : 2)
             active = exact ? _akima_primal(w12) > zero(w12) : part
             s = ifelse(active, ifelse(w1 > w2, w1, w2), oneunit(w12))
             denominator = w1 / s + w2 / s
@@ -471,7 +534,8 @@ function _akima_slopes!(
                 # Only form the blend in its transition band. In particular a zero
                 # cutoff must not produce NaN partials through an unused division.
                 blend = part & !full
-                λ = 2 * (ifelse(blend, w12, zero(w12)) / ifelse(blend, cutoff, oneunit(cutoff))) - 1
+                λ = (local_full_scale ? 1 : 2) *
+                    (ifelse(blend, w12, zero(w12)) / ifelse(blend, cutoff, oneunit(cutoff))) - 1
                 b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
             end
         end
