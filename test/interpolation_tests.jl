@@ -7,6 +7,7 @@ using Unitful
 using LinearAlgebra
 using Symbolics
 using StaticArrays: SVector, @SVector
+using OffsetArrays: OffsetArray
 
 function test_interpolation_type(T)
     @test T <: DataInterpolations.AbstractInterpolation
@@ -2450,6 +2451,30 @@ end
     ts = [1.0, 3.0, 2.0, 4.0]
     @test_throws ArgumentError LinearInterpolation([us'; us'], ts)
     @test_throws ArgumentError LinearInterpolation(reshape(vcat(us, us), 2, 1, 4), ts)
+end
+
+@testset "munge_data rejects offset t" begin
+    t = collect(1.0:10.0)
+    u = sin.(t)
+    for offset in (-1, 1)
+        t_offset = OffsetArray(t, offset)
+        @test_throws ArgumentError DataInterpolations.munge_data(u, t_offset)
+        @test_throws ArgumentError DataInterpolations.munge_data([u u]', t_offset)
+        @test_throws ArgumentError DataInterpolations.munge_data(
+            reshape(vcat(u, u), 2, 1, 10), t_offset
+        )
+        for T in (ConstantInterpolation, SmoothedConstantInterpolation, LinearInterpolation)
+            @test_throws ArgumentError T(u, t_offset)
+        end
+    end
+
+    # Filtering `missing` values re-indexes `u` and `t`, so offset inputs stay valid there.
+    um = Vector{Union{Missing, Float64}}(u)
+    um[4] = missing
+    ref = LinearInterpolation(um, t)(4.5)
+    @test LinearInterpolation(OffsetArray(um, -1), OffsetArray(t, -1))(4.5) == ref
+    Um = permutedims(hcat(um, um))
+    @test LinearInterpolation(OffsetArray(Um, 0, -1), OffsetArray(t, -1))(4.5) == [ref, ref]
 end
 
 @testset "user error" begin
