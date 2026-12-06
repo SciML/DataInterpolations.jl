@@ -77,9 +77,11 @@ function _linear_extrapolation_derivative(A::ConstantInterpolation, t, idx, orde
         map(x -> zero(x / t₁), u₁)
     elseif u₁ isa AbstractArray && !dense
         zero(u₁)
+    elseif (T = eltype(dense ? u₁ : A.u)) <: Union{Integer, AbstractFloat}
+        z₀ = zero(T)
+        map(_ -> z₀, u₁)
     else
-        T = eltype(dense ? u₁ : A.u)
-        map(x -> T <: Union{Integer, AbstractFloat} ? zero(T) : zero(x), u₁)
+        map(zero, u₁)
     end
     return dense ? convert(Array, z) : z
 end
