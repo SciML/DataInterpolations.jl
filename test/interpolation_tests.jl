@@ -108,7 +108,7 @@ end
     u_ = x' .* y
     u = [u_[:, i:(i + 1)] for i in 1:2:10]
     t = 1.0collect(2:2:10)
-    @test_broken @inferred(
+    @test @inferred(
         LinearInterpolation(
             u, t; extrapolation = ExtrapolationType.Extension
         )
@@ -613,7 +613,7 @@ end
 
     # Vector{Matrix} interpolation test
     u = [repeat(u[i], 1, 3) for i in 1:4]
-    @test_broken @inferred(
+    @test @inferred(
         QuadraticInterpolation(
             u, t; extrapolation = ExtrapolationType.Extension
         )
@@ -1392,7 +1392,7 @@ end
     @test A(2.5) ≈ (uv[1] + uv[2]) / 2
     # Test allocation-free interpolation with Vector{StaticArrays.SVector}
     u_s = [convert(SVector{length(uv[1])}, i) for i in uv]
-    @test_broken @inferred(
+    @test @inferred(
         SmoothedConstantInterpolation(
             u_s, t; d_max
         )
@@ -2440,6 +2440,16 @@ f_cubic_spline = c -> square(CubicSpline, c)
             @test t === t
         end
     end
+end
+
+@testset "munge_data rejects unsorted t for matrix/N-d u" begin
+    # The vector `munge_data` method already rejects unsorted `t`; the matrix and
+    # N-d methods silently accepted it and returned wrong values
+    # (https://github.com/SciML/DataInterpolations.jl, candidate 5).
+    us = [1.0, 2.0, 3.0, 4.0]
+    ts = [1.0, 3.0, 2.0, 4.0]
+    @test_throws ArgumentError LinearInterpolation([us'; us'], ts)
+    @test_throws ArgumentError LinearInterpolation(reshape(vcat(us, us), 2, 1, 4), ts)
 end
 
 @testset "user error" begin

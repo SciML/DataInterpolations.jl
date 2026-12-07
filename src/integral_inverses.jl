@@ -115,7 +115,14 @@ function invertible_integral(A::LinearInterpolation{<:AbstractVector{<:Number}})
 end
 
 function get_I(A::AbstractInterpolation)
-    I = isempty(A.I) ? cumulative_integral(A, true) : copy(A.I)
+    if isempty(A.I)
+        # Build fresh prefixes in the vector that will receive the leading zero.
+        Base.require_one_based_indexing(A.u)
+        I = _generator_cumulative_integral(A)
+    else
+        # Existing cache must not be mutated by `pushfirst!`.
+        I = collect(A.I)
+    end
     pushfirst!(I, 0)
     return I
 end

@@ -328,6 +328,13 @@ function munge_data(U::AbstractMatrix, t::AbstractVector)
     TU = nonmissingtype(eltype(U))
     Tt = nonmissingtype(eltype(t))
     if TU === eltype(U) && Tt === eltype(t)
+        if !issorted(t; by = ForwardDiff.value)
+            throw(
+                ArgumentError(
+                    "The second argument (`t`), which is used for the interpolation domain, is not sorted."
+                )
+            )
+        end
         return U, t
     end
 
@@ -347,6 +354,13 @@ function munge_data(U::AbstractArray{T, N}, t) where {T, N}
     TU = nonmissingtype(eltype(U))
     Tt = nonmissingtype(eltype(t))
     if TU === eltype(U) && Tt === eltype(t)
+        if !issorted(t; by = ForwardDiff.value)
+            throw(
+                ArgumentError(
+                    "The second argument (`t`), which is used for the interpolation domain, is not sorted."
+                )
+            )
+        end
         return U, t
     end
 
@@ -441,32 +455,53 @@ end
         error("side must be :first or :last")
 end
 
-cumulative_integral(::AbstractInterpolation, ::Bool) = nothing
-
-function _cumulative_integral(A, cache_parameters::Bool)
-    Base.require_one_based_indexing(A.u)
-    if cache_parameters
-        return cumsum(
-            _integral(A, idx, t1, t2)
-                for (idx, t1, t2) in
-                zip(
-                    1:(length(A.t) - 1), @view(A.t[begin:(end - 1)]),
-                    @view(A.t[(begin + 1):end])
-                )
-        )
-    end
-    length(A.t) < 2 && return cumsum(
-        _integral(A, idx, t1, t2) for (idx, t1, t2) in zip(1:0, A.t, A.t)
-    )
-    # `cumsum` over an empty generator isn't guaranteed to infer a concrete element
-    # type without evaluating the body (it doesn't for e.g. `CubicSpline`, giving
-    # `Vector{Union{}}`), so compute one sample to fix the type instead, mirroring
-    # the "compute once to infer types" pattern used by the parameter caches below.
-    sample = _integral(A, 1, A.t[1], A.t[2])
-    return typeof(sample)[]
+@inline function cumulative_integral(A::AbstractInterpolation, cache_parameters::Bool)
+    return cumulative_integral(A, Val(cache_parameters))
 end
 
-function cumulative_integral(A::AbstractInterpolation{<:Number}, cache_parameters::Bool)
+cumulative_integral(::AbstractInterpolation, ::Val) = nothing
+
+@inline function _cumulative_integral(A, ::Val{CacheParameters}) where {CacheParameters}
+    Base.require_one_based_indexing(A.u)
+    if CacheParameters
+        return _filled_cumulative_integral(A.t, A)
+    end
+    # Fewer than two knots ⇒ no intervals. Keep the empty-generator form so the
+    # element type matches `_integral` (e.g. Int knots still yield Float64), which
+    # avoids widening constructor inference to a Union with `eltype(u)`-based empties.
+    if length(A.t) < 2
+        return cumsum(
+            _integral(A, idx, t1, t2) for (idx, t1, t2) in zip(1:0, A.t, A.t)
+        )
+    end
+    sample = _integral(A, 1, A.t[1], A.t[2])
+    return _empty_cache(A.t, typeof(sample))
+end
+
+@inline function _filled_cumulative_integral(t::StaticArray{Tuple{N}, <:Any, 1}, A) where {N}
+    (N < 2 || N - 1 > STATIC_CACHE_MAX_LENGTH) && return _generator_cumulative_integral(A)
+    segments = ntuple(i -> _integral(A, i, t[i], t[i + 1]), Val(N - 1))
+    isconcretetype(eltype(typeof(segments))) || return _generator_cumulative_integral(A)
+    prefixes = cumsum(segments)
+    isconcretetype(eltype(typeof(prefixes))) || return _generator_cumulative_integral(A)
+    return _static_cache(t, prefixes)
+end
+
+_filled_cumulative_integral(::AbstractArray, A) = _generator_cumulative_integral(A)
+
+# Accumulate with a single generator `cumsum` (no temporary buffer).
+function _generator_cumulative_integral(A)
+    return cumsum(
+        _integral(A, idx, t1, t2)
+            for (idx, t1, t2) in
+            zip(
+                1:(length(A.t) - 1), @view(A.t[begin:(end - 1)]),
+                @view(A.t[(begin + 1):end])
+            )
+    )
+end
+
+@inline function cumulative_integral(A::AbstractInterpolation{<:Number}, cache_parameters::Val)
     return _cumulative_integral(A, cache_parameters)
 end
 
@@ -478,7 +513,7 @@ end
 # type) for interpolations that genuinely support it — and so this keeps working as-is
 # for any future type that gains `_integral` support for this `u` shape.
 function cumulative_integral(
-        A::AbstractInterpolation{<:AbstractVector{<:Number}}, cache_parameters::Bool
+        A::AbstractInterpolation{<:AbstractVector{<:Number}}, cache_parameters::Val
     )
     Tt = eltype(A.t)
     return if hasmethod(_integral, Tuple{typeof(A), Int, Tt, Tt})
