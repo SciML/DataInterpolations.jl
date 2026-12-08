@@ -71,13 +71,15 @@ struct LinearInterpolation{
     end
 end
 
-function LinearInterpolation(
+# A fixed cache_parameters setting determines the lengths and types of static caches.
+Base.@constprop :aggressive function LinearInterpolation(
         u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -90,7 +92,7 @@ function LinearInterpolation(
         u, t, nothing, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return LinearInterpolation(
         u, t, I, p, extrapolation_left, extrapolation_right,
         cache_parameters, t_props
@@ -134,12 +136,12 @@ A = QuadraticInterpolation([1.0, 4.0, 9.0], [1.0, 2.0, 3.0])
 A(2.5)
 ```
 """
-struct QuadraticInterpolation{uType, tType, IType, pType, T, propsType} <:
+struct QuadraticInterpolation{uType, tType, IType, pCacheType, T, propsType} <:
     AbstractInterpolation{T}
     u::uType
     t::tType
     I::IType
-    p::QuadraticParameterCache{pType}
+    p::pCacheType
     mode::Symbol
     extrapolation_left::ExtrapolationType.T
     extrapolation_right::ExtrapolationType.T
@@ -155,7 +157,7 @@ struct QuadraticInterpolation{uType, tType, IType, pType, T, propsType} <:
             error("mode should be :Forward or :Backward for QuadraticInterpolation")
         kind = _resolve_strategy_kind(t, t_props)
         return new{
-            typeof(u), typeof(t), typeof(I), typeof(p.α),
+            typeof(u), typeof(t), typeof(I), typeof(p),
             eltype(u), typeof(t_props),
         }(
             u, t, I, p, mode, extrapolation_left, extrapolation_right,
@@ -164,13 +166,14 @@ struct QuadraticInterpolation{uType, tType, IType, pType, T, propsType} <:
     end
 end
 
-function QuadraticInterpolation(
+Base.@constprop :aggressive function QuadraticInterpolation(
         u, t, mode; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -179,20 +182,21 @@ function QuadraticInterpolation(
     check_no_duplicate_t(QuadraticInterpolation, t)
     check_min_length(QuadraticInterpolation, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
-    p = QuadraticParameterCache(u, t, cache_parameters, mode)
+    p = @inline QuadraticParameterCache(u, t, cache_parameters, mode)
     A = QuadraticInterpolation(
         u, t, nothing, p, mode, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return QuadraticInterpolation(
         u, t, I, p, mode, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function QuadraticInterpolation(u, t; kwargs...)
-    return QuadraticInterpolation(u, t, :Forward; kwargs...)
+Base.@constprop :aggressive function QuadraticInterpolation(u, t; kwargs...)
+    @inline
+    return @inline QuadraticInterpolation(u, t, :Forward; kwargs...)
 end
 
 """
@@ -407,8 +411,16 @@ function _akima_init!(
                 bdefault = (m[i + 3] + m[i]) / 2
             end
             w12 = w1 + w2
+            # Weights up to `tol / 2` are rounding noise and give `bdefault`, weights above
+            # `tol` the weighted slope; the band between blends the two linearly so `b` is
+            # continuous in `u`. Scaling by `s = max(w1, w2)` keeps `w * m` finite.
             # `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries.
-            b[i] = ifelse(w12 > tol, (w1 * m[i + 1] + w2 * m[i + 2]) / w12, bdefault)
+            full = w12 > tol
+            part = 2 * w12 > tol
+            s = ifelse(part, ifelse(w1 > w2, w1, w2), one(w12))
+            bw = (w1 / s * m[i + 1] + w2 / s * m[i + 2]) / ifelse(part, w12 / s, one(w12))
+            λ = 2 * w12 / ifelse(part, tol, one(tol)) - 1
+            b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
         end
 
         for i in 1:(n - 1)
@@ -420,7 +432,7 @@ function _akima_init!(
     return nothing
 end
 
-function AkimaInterpolation(
+Base.@constprop :aggressive function AkimaInterpolation(
         u::AbstractVector{<:Number}, t; modified::Bool = false,
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
@@ -447,7 +459,7 @@ function AkimaInterpolation(
         u, t, nothing, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return AkimaInterpolation(
         u, t, I, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -458,7 +470,7 @@ end
 # `_akima_init!` kernel on a length-`n` scalar slice per leading index (row of a Matrix,
 # component of a Vector{Vector}, ...). Akima's weights are defined per-dimension, so this
 # is not simply a broadcast of the scalar formula, unlike e.g. QuadraticInterpolation.
-function AkimaInterpolation(
+Base.@constprop :aggressive function AkimaInterpolation(
         u::AbstractArray{T, N}, t; modified::Bool = false,
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
@@ -494,14 +506,14 @@ function AkimaInterpolation(
         u, t, nothing, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return AkimaInterpolation(
         u, t, I, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function AkimaInterpolation(
+Base.@constprop :aggressive function AkimaInterpolation(
         u::AbstractVector{<:AbstractVector{T}}, t; modified::Bool = false,
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
@@ -541,7 +553,7 @@ function AkimaInterpolation(
         u, t, nothing, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return AkimaInterpolation(
         u, t, I, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -613,13 +625,14 @@ struct ConstantInterpolation{uType, tType, IType, T, propsType} <:
     end
 end
 
-function ConstantInterpolation(
+Base.@constprop :aggressive function ConstantInterpolation(
         u, t; dir = :left, extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -630,7 +643,7 @@ function ConstantInterpolation(
         u, t, nothing, dir, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return ConstantInterpolation(
         u, t, I, dir, extrapolation_left, extrapolation_right,
         cache_parameters, t_props
@@ -706,13 +719,14 @@ struct SmoothedConstantInterpolation{
     end
 end
 
-function SmoothedConstantInterpolation(
+Base.@constprop :aggressive function SmoothedConstantInterpolation(
         u, t; d_max = Inf, extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -720,14 +734,14 @@ function SmoothedConstantInterpolation(
     u, t = munge_data(u, t)
     check_min_length(SmoothedConstantInterpolation, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
-    p = SmoothedConstantParameterCache(
+    p = @inline SmoothedConstantParameterCache(
         u, t, cache_parameters, d_max, extrapolation_left, extrapolation_right
     )
     A = SmoothedConstantInterpolation(
         u, t, nothing, p, d_max, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return SmoothedConstantInterpolation(
         u, t, I, p, d_max, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -770,13 +784,13 @@ A(2.5)
 ```
 """
 struct QuadraticSpline{
-        uType, tType, IType, pType, kType, cType, scType, T, propsType,
+        uType, tType, IType, pCacheType, kType, cType, scType, T, propsType,
     } <:
     AbstractInterpolation{T}
     u::uType
     t::tType
     I::IType
-    p::QuadraticSplineParameterCache{pType}
+    p::pCacheType
     k::kType # knot vector
     c::cType # B-spline control points
     sc::scType # Spline coefficients (preallocated memory)
@@ -792,7 +806,7 @@ struct QuadraticSpline{
         )
         kind = _resolve_strategy_kind(t, t_props)
         return new{
-            typeof(u), typeof(t), typeof(I), typeof(p.α), typeof(k),
+            typeof(u), typeof(t), typeof(I), typeof(p), typeof(k),
             typeof(c), typeof(sc), eltype(u), typeof(t_props),
         }(
             u,
@@ -812,7 +826,7 @@ struct QuadraticSpline{
     end
 end
 
-function QuadraticSpline(
+Base.@constprop :aggressive function QuadraticSpline(
         u::AbstractVector{<:Number}, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -839,14 +853,14 @@ function QuadraticSpline(
         u, t, nothing, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return QuadraticSpline(
         u, t, I, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function QuadraticSpline(
+Base.@constprop :aggressive function QuadraticSpline(
         u::AbstractVector, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -881,14 +895,14 @@ function QuadraticSpline(
         u, t, nothing, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return QuadraticSpline(
         u, t, I, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function QuadraticSpline(
+Base.@constprop :aggressive function QuadraticSpline(
         u::AbstractArray{T, N}, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -916,7 +930,7 @@ function QuadraticSpline(
         u, t, nothing, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return QuadraticSpline(
         u, t, I, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -958,12 +972,12 @@ A = CubicSpline([1.0, 4.0, 9.0, 16.0], [1.0, 2.0, 3.0, 4.0])
 A(2.5)
 ```
 """
-struct CubicSpline{uType, tType, IType, pType, hType, zType, T, propsType} <:
+struct CubicSpline{uType, tType, IType, pCacheType, hType, zType, T, propsType} <:
     AbstractInterpolation{T}
     u::uType
     t::tType
     I::IType
-    p::CubicSplineParameterCache{pType}
+    p::pCacheType
     h::hType
     z::zType
     extrapolation_left::ExtrapolationType.T
@@ -978,7 +992,7 @@ struct CubicSpline{uType, tType, IType, pType, hType, zType, T, propsType} <:
         )
         kind = _resolve_strategy_kind(t, t_props)
         return new{
-            typeof(u), typeof(t), typeof(I), typeof(p.c₁),
+            typeof(u), typeof(t), typeof(I), typeof(p),
             typeof(h), typeof(z), eltype(u), typeof(t_props),
         }(
             u,
@@ -997,7 +1011,7 @@ struct CubicSpline{uType, tType, IType, pType, hType, zType, T, propsType} <:
     end
 end
 
-function CubicSpline(
+Base.@constprop :aggressive function CubicSpline(
         u::AbstractVector{<:Number},
         t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
@@ -1037,14 +1051,14 @@ function CubicSpline(
         u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
         u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function CubicSpline(
+Base.@constprop :aggressive function CubicSpline(
         u::AbstractArray{T, N},
         t;
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
@@ -1088,14 +1102,14 @@ function CubicSpline(
         u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
         u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function CubicSpline(
+Base.@constprop :aggressive function CubicSpline(
         u::AbstractVector, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -1130,7 +1144,7 @@ function CubicSpline(
         u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
         u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1720,14 +1734,14 @@ A(2.5)
 ```
 """
 struct CubicHermiteSpline{
-        uType, tType, IType, duType, pType, T, propsType,
+        uType, tType, IType, duType, pCacheType, T, propsType,
     } <:
     AbstractInterpolation{T}
     du::duType
     u::uType
     t::tType
     I::IType
-    p::CubicHermiteParameterCache{pType}
+    p::pCacheType
     extrapolation_left::ExtrapolationType.T
     extrapolation_right::ExtrapolationType.T
     iguesser::Guesser{tType}
@@ -1741,7 +1755,7 @@ struct CubicHermiteSpline{
         kind = _resolve_strategy_kind(t, t_props)
         return new{
             typeof(u), typeof(t), typeof(I), typeof(du),
-            typeof(p.c₁), eltype(u), typeof(t_props),
+            typeof(p), eltype(u), typeof(t_props),
         }(
             du, u, t, I, p, extrapolation_left, extrapolation_right,
             Guesser(t), t_props, kind, cache_parameters
@@ -1749,7 +1763,7 @@ struct CubicHermiteSpline{
     end
 end
 
-function CubicHermiteSpline(
+Base.@constprop :aggressive function CubicHermiteSpline(
         du, u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -1770,7 +1784,7 @@ function CubicHermiteSpline(
         du, u, t, nothing, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return CubicHermiteSpline(
         du, u, t, I, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1866,7 +1880,7 @@ A(2.5)
 ```
 """
 struct QuinticHermiteSpline{
-        uType, tType, IType, duType, dduType, pType, T, propsType,
+        uType, tType, IType, duType, dduType, pCacheType, T, propsType,
     } <:
     AbstractInterpolation{T}
     ddu::dduType
@@ -1874,7 +1888,7 @@ struct QuinticHermiteSpline{
     u::uType
     t::tType
     I::IType
-    p::QuinticHermiteParameterCache{pType}
+    p::pCacheType
     extrapolation_left::ExtrapolationType.T
     extrapolation_right::ExtrapolationType.T
     iguesser::Guesser{tType}
@@ -1888,7 +1902,7 @@ struct QuinticHermiteSpline{
         kind = _resolve_strategy_kind(t, t_props)
         return new{
             typeof(u), typeof(t), typeof(I), typeof(du),
-            typeof(ddu), typeof(p.c₁), eltype(u), typeof(t_props),
+            typeof(ddu), typeof(p), eltype(u), typeof(t_props),
         }(
             ddu, du, u, t, I, p, extrapolation_left, extrapolation_right,
             Guesser(t), t_props, kind, cache_parameters
@@ -1896,7 +1910,7 @@ struct QuinticHermiteSpline{
     end
 end
 
-function QuinticHermiteSpline(
+Base.@constprop :aggressive function QuinticHermiteSpline(
         ddu, du, u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -1917,7 +1931,7 @@ function QuinticHermiteSpline(
         ddu, du, u, t, nothing, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return QuinticHermiteSpline(
         ddu, du, u, t, I, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -2327,7 +2341,7 @@ function SmoothArcLengthInterpolation(
         nothing, extrapolation_left, extrapolation_right,
         cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return SmoothArcLengthInterpolation(
         u, t, d, shape_itp, Δt_circle_segment, Δt_line_segment,
         center, radius, dir_1, dir_2, short_side_left,
