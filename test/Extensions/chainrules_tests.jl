@@ -1,6 +1,7 @@
 using ChainRulesCore
 using ChainRulesTestUtils
 using DataInterpolations
+using FiniteDifferences
 using Test
 
 # Direct tests of the ChainRulesCore extension (issue #86). The Zygote tests
@@ -20,20 +21,15 @@ function check_interpolate_rrule(A, rebuild, tq, Δ)
     y, pullback = ChainRulesCore.rrule(DataInterpolations._interpolate, A, tq)
     @test y ≈ A(tq)
     _, ΔA, Δt = pullback(Δ)
-    eps_fd = 1.0e-6
+    fdm = central_fdm(5, 1)
     # Derivative with respect to the query point.
-    fd_t = (A(tq + eps_fd) - A(tq - eps_fd)) / (2 * eps_fd)
-    @test Δt ≈ sum(fd_t .* Δ) atol = 1.0e-5
+    fd_t = FiniteDifferences.grad(fdm, tq -> sum(A(tq) .* Δ), tq)[1]
+    @test Δt ≈ fd_t atol = 1.0e-5
     # Derivative with respect to `u`, where the extension implements it.
     if !(ΔA.u isa ChainRulesCore.NoTangent)
-        fd_u = similar(A.u, Float64)
-        for i in eachindex(A.u)
-            u_plus = Float64.(A.u)
-            u_minus = Float64.(A.u)
-            u_plus[i] += eps_fd
-            u_minus[i] -= eps_fd
-            fd_u[i] = sum((rebuild(u_plus)(tq) - rebuild(u_minus)(tq)) .* Δ) / (2 * eps_fd)
-        end
+        fd_u = FiniteDifferences.grad(
+            fdm, u -> sum(rebuild(u)(tq) .* Δ), Float64.(A.u)
+        )[1]
         @test ΔA.u ≈ fd_u atol = 1.0e-5
     end
     return nothing
