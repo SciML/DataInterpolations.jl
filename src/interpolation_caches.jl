@@ -438,8 +438,8 @@ _akima_sum_overflows(x::ForwardDiff.Dual) = _akima_sum_overflows(ForwardDiff.val
 # `m[n + 2:n + 3]` are the linearly extrapolated ghost secants. Every other intermediate
 # (dm, f1, f2, f12, w1, w2, ind, b-default) of the original vectorized formulation is
 # fused into a scalar pass.
-# Specialize the two modes so older Julia versions also eliminate the unused
-# exact-mode arithmetic for the default cutoff.
+# `tol = 0` needs no maximum weight, as its cutoff is zero; specialize on it so that
+# older Julia versions also drop the first pass.
 @inline function _akima_slopes!(b, m, u, t, modified, tol::Real = 1.0e-9)
     if iszero(tol)
         return _akima_slopes!(b, m, u, t, modified, tol, Val(true))
@@ -503,44 +503,52 @@ function _akima_slopes!(
             if modified
                 w1 = abs(mrr - mr) + abs(mrr / 2 + mr / 2)
                 w2 = abs(ml - mll) + abs(ml / 2 + mll / 2)
-                bdefault = (m[i + 1] + m[i + 2]) / 2
+                p, q = m[i + 1], m[i + 2]
             else
                 w1 = abs(mrr - mr)
                 w2 = abs(ml - mll)
-                bdefault = (m[i + 3] + m[i]) / 2
+                p, q = m[i + 3], m[i]
             end
             w12 = half ? w1 / 2 + w2 / 2 : w1 + w2
-            # `ifelse` also supports symbolic entries. Guard zero primal weights
-            # before division, retaining the secant partials in the fallback.
-            full = _akima_primal(w12) > _akima_primal(cutoff)
-            part = _akima_primal(w12) > _akima_primal(cutoff) / 2
-            active = exact ? _akima_primal(w12) > zero(w12) : part
-            s = ifelse(active, ifelse(w1 > w2, w1, w2), oneunit(w12))
-            denominator = w1 / s + w2 / s
-            denom = ifelse(active, denominator, one(w12))
-            bw = (w1 / s / denom) * m[i + 1] + (w2 / s / denom) * m[i + 2]
-            if exact
-                b[i] = ifelse(active, bw, bdefault)
-            else
-                blend = part & !full
-                if blend isa Bool
-                    # Only form the blend in its transition band: elsewhere it can
-                    # overflow exact arithmetic, or divide by a zero cutoff.
-                    b[i] = if blend
-                        λ = 2 * (w12 / cutoff) - 1
-                        bdefault + λ * (bw - bdefault)
-                    else
-                        ifelse(full, bw, bdefault)
-                    end
-                else
-                    # Symbolic weights cannot branch; guard the unused division.
-                    λ = 2 * (ifelse(blend, w12, zero(w12)) / ifelse(blend, cutoff, oneunit(cutoff))) - 1
-                    b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
-                end
-            end
+            b[i] = _akima_knot_slope(w1, w2, w12, cutoff, m[i + 1], m[i + 2], p, q)
         end
     end
     return nothing
+end
+
+# Knot slope from the weights `w1`, `w2` (sum `w12`) of the secants `ml`, `mr`.
+# Weights up to `cutoff / 2` are rounding noise and give `bdefault = (p + q) / 2`,
+# weights above `cutoff` the weighted slope; the band between blends the two linearly
+# so the slope is continuous in `u`. Scaling by `s = max(w1, w2)` keeps `w * m` finite.
+# A zero cutoff (`tol = 0`) leaves the band empty: only zero weights give `bdefault`.
+# `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries. The
+# decisions compare primal values, so zero Dual weights keep the partials of
+# `bdefault`, also under nested AD. Outside the band the blend's divisor is guarded,
+# so that the discarded blend cannot produce NaN partials.
+@inline function _akima_knot_slope(w1, w2, w12, cutoff, ml, mr, p, q)
+    bdefault = (p + q) / 2
+    full = _akima_primal(w12) > _akima_primal(cutoff)
+    part = _akima_primal(w12) > _akima_primal(cutoff) / 2
+    s = ifelse(part, ifelse(w1 > w2, w1, w2), oneunit(w12))
+    denom = ifelse(part, w1 / s + w2 / s, one(w12))
+    bw = (w1 / s / denom) * ml + (w2 / s / denom) * mr
+    blend = part & !full
+    λ = 2 * (ifelse(blend, w12, zero(w12)) / ifelse(blend, cutoff, oneunit(cutoff))) - 1
+    return ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
+end
+
+# Rational arithmetic throws on overflow and on `0 * (1 // 0)`, so it only evaluates
+# the selected branch. A zero cutoff (`rationalize(Int16, 1.0e-9) == 0`) then leaves
+# the band empty instead of dividing by it, and a `1 // 0` cutoff selects `bdefault`.
+function _akima_knot_slope(w1, w2, w12::Rational, cutoff, ml, mr, p, q)
+    w12 > cutoff / 2 || return (p + q) / 2
+    s = ifelse(w1 > w2, w1, w2)
+    denom = w1 / s + w2 / s
+    bw = (w1 / s / denom) * ml + (w2 / s / denom) * mr
+    w12 > cutoff && return bw
+    bdefault = (p + q) / 2
+    λ = 2 * (w12 / cutoff) - 1
+    return bdefault + λ * (bw - bdefault)
 end
 
 # Branch before constructing Val flags so a runtime `modified` does not box `tol`.

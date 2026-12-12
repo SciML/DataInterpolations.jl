@@ -125,67 +125,6 @@ end
     end
 end
 
-@testset "Rational Akima cutoff" begin
-    makima(u, t; kw...) = AkimaInterpolation(u, t; modified = true, kw...)
-    # The cutoff must stay exact and leave room for its halving and blend.
-    cases = (
-        (AkimaInterpolation, Rational{Int32}, 3, 9 // 8, 3 // 1),
-        (AkimaInterpolation, Rational{Int64}, 2, 3 // 4, 2 // 1),
-        (makima, Rational{Int32}, 3, 369 // 320, 519 // 160),
-        (makima, Rational{Int64}, 2, 123 // 160, 173 // 80),
-        (MonotonicMakimaInterpolation, Rational{Int32}, 3, 81 // 80, 141 // 40),
-        (MonotonicMakimaInterpolation, Rational{Int64}, 2, 27 // 40, 47 // 20),
-    )
-    for (ctor, T, k, value, slope) in cases, cached in (false, true),
-            layout in (identity, u -> permutedims(hcat(u, u)), u -> [[v, v] for v in u])
-        A = ctor(layout(T[0, 0, k]), [0, 1, 2]; cache_parameters = cached)
-        @test all(==(value), A(3 // 2))
-        @test all(==(slope), DataInterpolations.derivative(A, 3 // 2))
-    end
-    # Weights in the blend band, and tolerances given in other number types. For
-    # Rational{Int32}, `1.0e-12` and `1 // 10^12` approximate to a zero cutoff; `3.0e9`
-    # and `Inf` reach `1 // 0`, selecting the secant mean everywhere.
-    u, t = [0, 1, 3, 3, 4, 7, 7, 8], 0:7
-    for T in (Rational{Int32}, Rational{Int64}), modified in (false, true),
-            tol in (1 // 2, 0.5, 1, 1.0e-12, 1 // Int64(10)^12, 0.123456789123, 3.0e9, Inf),
-            samples in (u, fill(5, 8))
-        A = AkimaInterpolation(T.(samples), t; modified, tol)
-        reference = AkimaInterpolation(float.(samples), t; modified, tol = float(tol))
-        @test eltype(A.b) === T
-        @test A.b ≈ reference.b
-    end
-    # The slope 1//40001 at knot 2 fits Int32, but an unselected blend need not.
-    # Only the slope kernel applies to Rational{Int32} here: the coefficient
-    # c[3] = 2400060000//40003 itself needs Int64 storage.
-    u = [0, 0, 1, 40002, 80006]
-    slopes = [-1 // 2, 1 // 40001, 10001 // 1, 1600280003 // 40003, 80011 // 2]
-    b, m = zeros(Rational{Int32}, 5), zeros(Rational{Int32}, 8)
-    DataInterpolations._akima_slopes!(b, m, Rational{Int32}.(u), 0:4, Val(false))
-    @test b == slopes
-    for cached in (false, true)
-        A = AkimaInterpolation(Rational{Int64}.(u), 0:4; cache_parameters = cached)
-        @test A.b == slopes
-        @test A.c == [40000 // 40001, -399930000 // 40001, 2400060000 // 40003, -119973 // 80006]
-        @test A.d == [-39999 // 80002, 399970000 // 40001, -1199970000 // 40003, 119991 // 80006]
-        @test A(3 // 2) == -99972499 // 80002
-        @test DataInterpolations.derivative(A, 3 // 2) == -99952499 // 40001
-    end
-    # Zero cutoffs: 1.0e-9 rounds to 0 in Int8 and Int16, as 1.0e-30 does in Int64.
-    for (T, options) in (
-                (Rational{Int8}, (;)), (Rational{Int16}, (;)), (Rational{Int64}, (; tol = 1.0e-30)),
-            ),
-            cached in (false, true)
-        A = AkimaInterpolation(T[0, 1, 4, 9, 16], 0:4; cache_parameters = cached, options...)
-        @test A.b == [0, 2, 4, 6, 8]
-        @test A(3 // 2) == 9 // 4
-        @test DataInterpolations.derivative(A, 3 // 2) == 3
-        A = AkimaInterpolation(T[0, 1, 4, 9, 16], 0:4; modified = true, cache_parameters = cached, options...)
-        @test A.b == [0, 3 // 2, 11 // 3, 23 // 4, 39 // 5]
-        @test A(3 // 2) == 107 // 48
-        @test DataInterpolations.derivative(A, 3 // 2) == 77 // 24
-    end
-end
-
 @testset "Finite Float16 Akima weighted slopes" begin
     s = Float16[0, 0, -16000, 18000, -15000, 18500, 0, 0]
     samples = Float16.(cumsum([0; s]))
@@ -215,5 +154,125 @@ end
             dual = DataInterpolations.derivative(B, ForwardDiff.Dual{:knot}(k, Float16(direction)))
             @test all(==(36864), ForwardDiff.value.(dual))
         end
+    end
+end
+
+@testset "Exact small-rational Akima cutoffs" begin
+    # `Rational{I}(1.0e-9)` has a denominator near `typemax(I)`, so the cutoff
+    # used to overflow for makima on small rational tables. For Int8 and Int16,
+    # `rationalize(I, 1.0e-9) == 0`, and classic Akima weights stay in that type,
+    # so the cutoff is zero and must never be divided by.
+    makima(u, t; kw...) = AkimaInterpolation(u, t; modified = true, kw...)
+    # Exact (value, derivative) at t = 3//2 for Akima, makima and MonotonicMakima.
+    k3 = ((9 // 8, 3 // 1), (369 // 320, 519 // 160), (81 // 80, 141 // 40))
+    cases = (
+        (Rational{Int8}, 3, k3),
+        (Rational{Int16}, 3, k3),
+        (Rational{Int32}, 3, k3),
+        (Rational{Int64}, 2, ((3 // 4, 2 // 1), (123 // 160, 173 // 80), (27 // 40, 47 // 20))),
+    )
+    for (T, k, expected) in cases, cached in (false, true),
+            layout in (identity, u -> permutedims(hcat(u, u)), u -> [[v, v] for v in u])
+        for (ctor, (value, slope)) in zip((AkimaInterpolation, makima, MonotonicMakimaInterpolation), expected)
+            A = ctor(layout(T[0, 0, k]), [0, 1, 2]; cache_parameters = cached)
+            @test all(==(value), A(3 // 2))
+            @test all(x -> x isa Rational, A(3 // 2))
+            @test all(==(slope), DataInterpolations.derivative(A, 3 // 2))
+            @test all(x -> x isa Rational, DataInterpolations.derivative(A, 3 // 2))
+        end
+    end
+    # With a zero cutoff, zero weights still give the default slope and positive
+    # weights the weighted slope; knot 6 has equal weights (weighted == default).
+    for T in (Rational{Int8}, Rational{Int16}), cached in (false, true)
+        A = AkimaInterpolation(T[0, 0, 0, 0, 1, 4], 0:5; cache_parameters = cached)
+        @test A.b == [0, 0, 0, 0, 5 // 3, 4]
+        @test A(9 // 2) == 53 // 24
+    end
+    # Zero cutoffs also from a tiny `tol` (1.0e-30 rounds to 0 in Int64). On this
+    # quadratic every weighted Akima slope equals its default slope.
+    for (T, options) in (
+                (Rational{Int8}, (;)), (Rational{Int16}, (;)), (Rational{Int64}, (; tol = 1.0e-30)),
+            ),
+            cached in (false, true)
+        A = AkimaInterpolation(T[0, 1, 4, 9, 16], 0:4; cache_parameters = cached, options...)
+        @test A.b == [0, 2, 4, 6, 8]
+        @test A(3 // 2) == 9 // 4
+        @test DataInterpolations.derivative(A, 3 // 2) == 3
+        A = makima(T[0, 1, 4, 9, 16], 0:4; cache_parameters = cached, options...)
+        @test A.b == [0, 3 // 2, 11 // 3, 23 // 4, 39 // 5]
+        @test A(3 // 2) == 107 // 48
+        @test DataInterpolations.derivative(A, 3 // 2) == 77 // 24
+    end
+end
+
+@testset "Rational Akima blends only inside the cutoff band" begin
+    function slopes(u, t, modified)
+        b, m = similar(u), similar(u, length(u) + 3)
+        DataInterpolations._akima_slopes!(b, m, u, t, Val(modified))
+        return b
+    end
+    # Computing the band blend for every knot overflowed although the selected
+    # slopes fit. The segment coefficients of this table do not fit Rational{Int32},
+    # so check its knot slopes directly.
+    u = [0, 0, 1, 40002, 80006]
+    b = [-1 // 2, 1 // 40001, 10001, 1600280003 // 40003, 80011 // 2]
+    @test slopes(Rational{Int32}.(u), 0:4, false) == b
+    for cached in (false, true)
+        A = AkimaInterpolation(Rational{Int64}.(u), 0:4; cache_parameters = cached)
+        @test A.b == b
+        @test A.c == [40000 // 40001, -399930000 // 40001, 2400060000 // 40003, -119973 // 80006]
+        @test A.d == [-39999 // 80002, 399970000 // 40001, -1199970000 // 40003, 119991 // 80006]
+        @test A(3 // 2) == -99972499 // 80002
+        @test DataInterpolations.derivative(A, 3 // 2) == -99952499 // 40001
+    end
+    # makima with K = 232810102, M = K + 475844027: b = [-3K/8, 3K²/(3M + 4K),
+    # K(2M + 3K)/(5M + 6K), -(13M² + 10KM + K²)/(10M + 6K)].
+    u = Rational{Int64}[0, 0, 232810102, -475844027]
+    @test slopes(u, 0:3, true) == [
+        -349215153 // 4, 162601630779751212 // 3057202795,
+        164188436963391176 // 1646710419, -8232497713279094317 // 8483401902,
+    ]
+    for cached in (false, true)
+        u = Rational{Int32}[0, 0, 1, 3935]
+        A = AkimaInterpolation(u, 0:3; cache_parameters = cached)
+        @test A.b == [-1 // 2, 1 // 3934, 7867 // 3934, 11801 // 2]
+        @test A(3 // 2) == 3935 // 15736
+        @test DataInterpolations.derivative(A, 3 // 2) == 1
+        @test A(5 // 2) == 9683049 // 7868
+        @test DataInterpolations.derivative(A, 5 // 2) == 34818851 // 7868
+        # makima slopes [-3//8, 3//11804, 31469//19670, 201153289//39334] after the
+        # sign pass: [0, 0, 31469//19670, 201153289//39334].
+        A = MonotonicMakimaInterpolation(u, 0:3; cache_parameters = cached)
+        @test A(3 // 2) == 47211 // 157360
+        @test DataInterpolations.derivative(A, 3 // 2) == 86551 // 78680
+    end
+    # Knot 3 of [0, 0, 0, 0, 1, 1 + B] has weight 1 and the largest weight is
+    # 2(B - 1), so the cutoff is (B - 1) / 5 * 10^-8. B = 750000001 puts knot 3
+    # inside the band with λ = 1/3 between the default 1/2 and the weighted 0;
+    # B = 500000001 and 1000000001 hit the band's upper and lower edges.
+    for (B, b3) in ((750000001, 1 // 3), (500000001, 0 // 1), (1000000001, 1 // 2)),
+            cached in (false, true)
+        A = AkimaInterpolation(Rational{Int64}[0, 0, 0, 0, 1, 1 + B], 0:5; cache_parameters = cached)
+        @test A.b == [0, 0, b3, 0, (2B - 1) // B, (3B - 1) // 2]
+        @test DataInterpolations.derivative(A, 2 // 1) == b3
+        @test A(5 // 2) == b3 / 8
+        @test DataInterpolations.derivative(A, 5 // 2) == -b3 / 4
+    end
+    # The branch-free float kernel blends in the band too.
+    @test AkimaInterpolation(Float64[0, 0, 0, 0, 1, 750000002], 0:5).b[3] ≈ 1 / 3
+end
+
+@testset "Rational Akima tolerances" begin
+    # Weights in the blend band, and tolerances given in other number types. For
+    # Rational{Int32}, `1.0e-12` and `1 // 10^12` approximate to a zero cutoff; `3.0e9`
+    # and `Inf` reach `1 // 0`, selecting the secant mean everywhere.
+    u, t = [0, 1, 3, 3, 4, 7, 7, 8], 0:7
+    for T in (Rational{Int32}, Rational{Int64}), modified in (false, true),
+            tol in (1 // 2, 0.5, 1, 1.0e-12, 1 // Int64(10)^12, 0.123456789123, 3.0e9, Inf),
+            samples in (u, fill(5, 8))
+        A = AkimaInterpolation(T.(samples), t; modified, tol)
+        reference = AkimaInterpolation(float.(samples), t; modified, tol = float(tol))
+        @test eltype(A.b) === T
+        @test A.b ≈ reference.b
     end
 end
