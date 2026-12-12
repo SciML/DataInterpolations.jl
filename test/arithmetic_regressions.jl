@@ -213,8 +213,9 @@ end
     # Knot 3 of [0, 0, 0, 0, 1, 1 + B] has weight 1 and the largest weight is
     # 2(B - 1), so the cutoff is (B - 1) / 5 * 10^-8. B = 750000001 puts knot 3
     # inside the band with λ = 1/3 between the default 1/2 and the weighted 0;
-    # B = 500000001 and 1000000001 hit the band's upper and lower edges.
-    for (B, b3) in ((750000001, 1 // 3), (500000001, 0 // 1), (1000000001, 1 // 2)),
+    # B = 500000001 and 1000000001 hit the band's upper and lower edges. `B` is an
+    # Int64 so that `3B - 1` cannot overflow a 32-bit `Int`.
+    for (B, b3) in ((Int64(750000001), 1 // 3), (Int64(500000001), 0 // 1), (Int64(1000000001), 1 // 2)),
             cached in (false, true)
         A = AkimaInterpolation(Rational{Int64}[0, 0, 0, 0, 1, 1 + B], 0:5; cache_parameters = cached)
         @test A.b == [0, 0, b3, 0, (2B - 1) // B, (3B - 1) // 2]
