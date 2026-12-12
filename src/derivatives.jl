@@ -307,21 +307,69 @@ function derivative(A::LagrangeInterpolation, t::Number, order::Int = 1)
     return ForwardDiff.derivative(τ -> -_derivative(A, -τ, iguess), -t)
 end
 
+# Only floating-point results can overflow. Generic entries, such as symbolic ones,
+# need not support `isfinite`.
+_akima_nonfinite(x) = false
+_akima_nonfinite(x::Union{AbstractFloat, Complex{<:AbstractFloat}}) = !isfinite(x)
+_akima_nonfinite(x::ForwardDiff.Dual) = _akima_nonfinite(ForwardDiff.value(x))
+
+# Replace only the primal of a nonfinite knot result by the stored slope, so that
+# Dual partials of the polynomial remain.
+_akima_knot_slope(du, b) = oftype(du, b)
+function _akima_knot_slope(du::ForwardDiff.Dual{T}, b) where {T}
+    return ForwardDiff.Dual{T}(_akima_knot_slope(ForwardDiff.value(du), b), ForwardDiff.partials(du))
+end
+
 function _derivative(A::AkimaInterpolation{<:AbstractVector{<:Number}}, t::Number, iguess)
     idx = get_idx(A, t, iguess; idx_shift = -1, side = :first)
-    j = min(idx, length(A.c))  # for smooth derivative at A.t[end]
-    wj = t - A.t[idx]
-    return @evalpoly wj A.b[idx] 2A.c[j] 3A.d[j]
+    @inbounds begin
+        j = min(idx, length(A.c))  # for smooth derivative at A.t[end]
+        wj = t - A.t[idx]
+        # Evaluate the polynomial at knots too, so that AD sees its time dependence.
+        # At a segment's right knot, expand the same polynomial about that knot, so the
+        # value is exactly the stored slope: with `wr = wj - h`,
+        # `b + wj (2c + 3d wj) == b₊ + wr (2c + 3d (wj + h))` and `wj + h == 2wj - wr`.
+        # Only when a neighboring segment's coefficients overflow at a knot, use the
+        # stored knot slope as the primal.
+        right = _akima_primal(t) == A.t[idx + 1]
+        du = if right
+            wr = t - A.t[idx + 1]
+            A.b[idx + 1] + wr * (2 * A.c[j] + 3 * (A.d[j] * (2 * wj - wr)))
+        else
+            dw = wj * A.d[j]
+            A.b[idx] + wj * (2 * (A.c[j] + dw) + dw)
+        end
+        if _akima_nonfinite(du)
+            iszero(_akima_primal(wj)) && return _akima_knot_slope(du, A.b[idx])
+            right && return _akima_knot_slope(du, A.b[idx + 1])
+        end
+        return du
+    end
 end
 
 function _derivative(A::AkimaInterpolation{<:AbstractArray}, t::Number, iguess)
     idx = get_idx(A, t, iguess; idx_shift = -1, side = :first)
-    j = min(idx, length(A.t) - 1)  # for smooth derivative at A.t[end]
-    wj = t - A.t[idx]
-    bᵢ = _u_view(A.b, idx)
-    cⱼ = _u_view(A.c, j)
-    dⱼ = _u_view(A.d, j)
-    return @. @evalpoly wj bᵢ 2cⱼ 3dⱼ
+    @inbounds begin
+        j = min(idx, length(A.t) - 1)  # for smooth derivative at A.t[end]
+        wj = t - A.t[idx]
+        bᵢ = _u_view(A.b, idx)
+        cⱼ = _u_view(A.c, j)
+        dⱼ = _u_view(A.d, j)
+        # See the vector method for the knot expansion and its fallback.
+        right = _akima_primal(t) == A.t[idx + 1]
+        du = if right
+            bᵣ = _u_view(A.b, idx + 1)
+            wr = t - A.t[idx + 1]
+            @. bᵣ + wr * (2 * cⱼ + 3 * (dⱼ * (2 * wj - wr)))
+        else
+            @. bᵢ + wj * (2 * (cⱼ + wj * dⱼ) + wj * dⱼ)
+        end
+        if any(_akima_nonfinite, du)
+            iszero(_akima_primal(wj)) && return _akima_knot_slope.(du, bᵢ)
+            right && return _akima_knot_slope.(du, _u_view(A.b, idx + 1))
+        end
+        return du
+    end
 end
 
 function _derivative(A::ConstantInterpolation, t::Number, iguess)

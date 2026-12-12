@@ -44,10 +44,10 @@ run_qa(
         all_qualified_accesses_are_public = (;
             ignore = (
                 DATAINTERPOLATIONS_INTERNALS...,
-                # ForwardDiff.{Dual,derivative,value} are not marked public in
-                # ForwardDiff, so the public-API check flags them; keep them allowed
-                # until ForwardDiff declares them public.
-                :Dual, :value,
+                # ForwardDiff.{Dual,derivative,value,partials} are not marked public
+                # in ForwardDiff, so the public-API check flags them; keep them
+                # allowed until ForwardDiff declares them public.
+                :Dual, :value, :partials,
                 # Mooncake's tangent representation, which any package defining
                 # Mooncake rules has to reach for; not public in Mooncake.
                 :FData, :NoRData, :RData, :increment_and_get_rdata!,
