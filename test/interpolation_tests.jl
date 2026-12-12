@@ -2388,12 +2388,6 @@ end
 end
 
 @testset "OffsetArray batch safety" begin
-    # The sorted-batch kernels behind `itp(out, ts)` index `out`/`tt` as if they
-    # were one-based, only checking `length`. A non-one-based `out` or `ts` must
-    # route to the `map!` fallback (which already handles arbitrary axes
-    # correctly, as it does on master for unsorted `tt`) instead of entering the
-    # `@inbounds` kernel and reading/writing out of bounds
-    # (https://github.com/SciML/DataInterpolations.jl, candidate 1).
     t = collect(1.0:10.0)
     u = sin.(t)
     mk = (
@@ -2413,21 +2407,23 @@ end
         @testset "$name" begin
             for q in (q_sorted, q_unsorted)
                 ref = A.(q)
-                # offset tt, 1-based out
                 out1 = zeros(3)
                 A(out1, OffsetArray(copy(q), 1))
                 @test out1 ≈ ref
-                # 1-based tt, offset out
                 out2 = OffsetArray(zeros(3), 1)
                 A(out2, q)
                 @test collect(out2) ≈ ref
-                # both offset
                 out3 = OffsetArray(zeros(3), 1)
                 A(out3, OffsetArray(copy(q), 1))
                 @test collect(out3) ≈ ref
+
+                sentinel = 999.0
+                padded = fill(sentinel, length(q) + 2)
+                out_view = OffsetArray(view(padded, 2:(length(q) + 1)), -1)
+                A(out_view, OffsetArray(copy(q), 1))
+                @test collect(out_view) ≈ ref
+                @test first(padded) == last(padded) == sentinel
             end
-            # one-based in, one-based out must still produce correct values
-            # (and takes the sorted fast path for sorted input)
             out = zeros(3)
             A(out, q_sorted)
             @test out ≈ A.(q_sorted)
