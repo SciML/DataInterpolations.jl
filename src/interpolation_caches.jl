@@ -390,6 +390,12 @@ _akima_sum_overflows(x) = false
 _akima_sum_overflows(x::AbstractFloat) = isinf(x)
 _akima_sum_overflows(x::ForwardDiff.Dual) = _akima_sum_overflows(ForwardDiff.value(x))
 
+# Small-weight cutoff `tol * w`. Converting `tol` to `Rational{I}` directly gives
+# a denominator near `typemax(I)`, so rationals use the simplest nearby fraction
+# and a wider integer type to keep the cutoff and its later uses exact.
+_akima_cutoff(tol, w) = oftype(one(w), tol) * w
+_akima_cutoff(tol, w::Rational{I}) where {I} = widen(rationalize(I, tol)) * widen(w)
+
 # In-place scalar kernel for the Akima / makima knot slopes `b` (length n).
 # `m` is a length-(n+3) buffer that is filled with the padded divided differences:
 # `m[k + 2]` is the secant of segment `k` (k = 1, ..., n - 1), and `m[1:2]`,
@@ -437,7 +443,7 @@ function _akima_slopes!(
         # Finite sums retain their smallest nonzero weights. Only overflowing
         # sums need a common half scale; rational arithmetic remains exact.
         half = _akima_sum_overflows(wmax)
-        tol = oftype(one(wmax), 1.0e-9) * (half ? wmax_half : wmax)
+        tol = _akima_cutoff(1.0e-9, half ? wmax_half : wmax)
 
         # Second pass: coefficients
         for i in 1:n

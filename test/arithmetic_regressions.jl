@@ -145,3 +145,23 @@ end
         @test all(==(18), A(2.5 / 1024))
     end
 end
+
+@testset "Exact small-rational Akima cutoffs" begin
+    # `Rational{I}(1.0e-9)` has a denominator near `typemax(I)`, so the cutoff
+    # used to overflow for makima on small rational tables.
+    makima(u, t; kw...) = AkimaInterpolation(u, t; modified = true, kw...)
+    # Exact (value, derivative) at t = 3//2 for Akima, makima and MonotonicMakima.
+    cases = (
+        (Rational{Int32}, 3, ((9 // 8, 3 // 1), (369 // 320, 519 // 160), (81 // 80, 141 // 40))),
+        (Rational{Int64}, 2, ((3 // 4, 2 // 1), (123 // 160, 173 // 80), (27 // 40, 47 // 20))),
+    )
+    for (T, k, expected) in cases, cached in (false, true)
+        for (ctor, (value, slope)) in zip((AkimaInterpolation, makima, MonotonicMakimaInterpolation), expected)
+            A = ctor(T[0, 0, k], [0, 1, 2]; cache_parameters = cached)
+            @test A(3 // 2) == value
+            @test A(3 // 2) isa Rational
+            @test DataInterpolations.derivative(A, 3 // 2) == slope
+            @test DataInterpolations.derivative(A, 3 // 2) isa Rational
+        end
+    end
+end
