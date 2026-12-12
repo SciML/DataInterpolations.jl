@@ -411,14 +411,22 @@ _akima_weight_value(x::Complex{Float16}) = ComplexF32(x)
 # Compare values rather than Dual partials at zero weights, including nested AD.
 _akima_primal(x) = x
 _akima_primal(x::ForwardDiff.Dual) = _akima_primal(ForwardDiff.value(x))
-# Convert the product so a tiny tolerance can give a representable floating cutoff.
-_akima_cutoff(tol, w) = oftype(w, tol * w)
-# Exact weights rationalize the tolerance first: `Rational{Int64}(1.0e-9)` has a
-# denominator near `typemax(Int64)`. Both factors then fit `I`, so their product
-# fits the widened type, which also leaves room to halve it for the blend band.
+# Round the tolerance to the weight type before multiplying, as the fixed default
+# cutoff always did. Only a nonzero tolerance that rounds to zero is instead applied
+# in its own precision, so that a tiny tolerance can give a representable cutoff.
+function _akima_cutoff(tol, w)
+    r = oftype(one(w), tol)
+    return iszero(r) & !iszero(tol) ? oftype(w, tol * w) : r * w
+end
+# Exact weights first approximate the tolerance in `I`: `Rational{Int64}(1.0e-9)` has
+# a denominator near `typemax(Int64)`. So a tolerance below about `1 / typemax(I)`
+# gives a zero cutoff, and one of at least `typemax(I)` gives `1 // 0`, which like an
+# infinite floating cutoff selects the secant mean everywhere (`iszero` avoids
+# `(1 // 0) * 0`). Given that approximation, the cutoff and its comparisons are exact:
+# both factors fit `I`, so their product and its half fit the widened type.
 function _akima_cutoff(tol, w::Rational{I}) where {I}
-    r = tol isa Union{Integer, Rational} ? convert(Rational{I}, tol) : rationalize(I, float(tol))
-    return widen(r) * widen(w)
+    iszero(w) && return zero(widen(w))
+    return widen(rationalize(I, tol)) * widen(w)
 end
 _akima_sum_overflows(x) = false
 _akima_sum_overflows(x::AbstractFloat) = isinf(x)
@@ -514,11 +522,21 @@ function _akima_slopes!(
             if exact
                 b[i] = ifelse(active, bw, bdefault)
             else
-                # Only form the blend in its transition band. In particular a zero
-                # cutoff must not produce NaN partials through an unused division.
                 blend = part & !full
-                λ = 2 * (ifelse(blend, w12, zero(w12)) / ifelse(blend, cutoff, oneunit(cutoff))) - 1
-                b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
+                if blend isa Bool
+                    # Only form the blend in its transition band: elsewhere it can
+                    # overflow exact arithmetic, or divide by a zero cutoff.
+                    b[i] = if blend
+                        λ = 2 * (w12 / cutoff) - 1
+                        bdefault + λ * (bw - bdefault)
+                    else
+                        ifelse(full, bw, bdefault)
+                    end
+                else
+                    # Symbolic weights cannot branch; guard the unused division.
+                    λ = 2 * (ifelse(blend, w12, zero(w12)) / ifelse(blend, cutoff, oneunit(cutoff))) - 1
+                    b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
+                end
             end
         end
     end

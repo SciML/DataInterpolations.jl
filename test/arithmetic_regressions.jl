@@ -142,14 +142,47 @@ end
         @test all(==(value), A(3 // 2))
         @test all(==(slope), DataInterpolations.derivative(A, 3 // 2))
     end
-    # Weights in the blend band, and tolerances given in other number types.
+    # Weights in the blend band, and tolerances given in other number types. For
+    # Rational{Int32}, `1.0e-12` and `1 // 10^12` approximate to a zero cutoff; `3.0e9`
+    # and `Inf` reach `1 // 0`, selecting the secant mean everywhere.
     u, t = [0, 1, 3, 3, 4, 7, 7, 8], 0:7
     for T in (Rational{Int32}, Rational{Int64}), modified in (false, true),
-            tol in (1 // 2, 0.5, 1, 1.0e-12, 0.123456789123)
-        A = AkimaInterpolation(T.(u), t; modified, tol)
-        reference = AkimaInterpolation(float.(u), t; modified, tol = float(tol))
+            tol in (1 // 2, 0.5, 1, 1.0e-12, 1 // Int64(10)^12, 0.123456789123, 3.0e9, Inf),
+            samples in (u, fill(5, 8))
+        A = AkimaInterpolation(T.(samples), t; modified, tol)
+        reference = AkimaInterpolation(float.(samples), t; modified, tol = float(tol))
         @test eltype(A.b) === T
         @test A.b ≈ reference.b
+    end
+    # The slope 1//40001 at knot 2 fits Int32, but an unselected blend need not.
+    # Only the slope kernel applies to Rational{Int32} here: the coefficient
+    # c[3] = 2400060000//40003 itself needs Int64 storage.
+    u = [0, 0, 1, 40002, 80006]
+    slopes = [-1 // 2, 1 // 40001, 10001 // 1, 1600280003 // 40003, 80011 // 2]
+    b, m = zeros(Rational{Int32}, 5), zeros(Rational{Int32}, 8)
+    DataInterpolations._akima_slopes!(b, m, Rational{Int32}.(u), 0:4, Val(false))
+    @test b == slopes
+    for cached in (false, true)
+        A = AkimaInterpolation(Rational{Int64}.(u), 0:4; cache_parameters = cached)
+        @test A.b == slopes
+        @test A.c == [40000 // 40001, -399930000 // 40001, 2400060000 // 40003, -119973 // 80006]
+        @test A.d == [-39999 // 80002, 399970000 // 40001, -1199970000 // 40003, 119991 // 80006]
+        @test A(3 // 2) == -99972499 // 80002
+        @test DataInterpolations.derivative(A, 3 // 2) == -99952499 // 40001
+    end
+    # Zero cutoffs: 1.0e-9 rounds to 0 in Int8 and Int16, as 1.0e-30 does in Int64.
+    for (T, options) in (
+                (Rational{Int8}, (;)), (Rational{Int16}, (;)), (Rational{Int64}, (; tol = 1.0e-30)),
+            ),
+            cached in (false, true)
+        A = AkimaInterpolation(T[0, 1, 4, 9, 16], 0:4; cache_parameters = cached, options...)
+        @test A.b == [0, 2, 4, 6, 8]
+        @test A(3 // 2) == 9 // 4
+        @test DataInterpolations.derivative(A, 3 // 2) == 3
+        A = AkimaInterpolation(T[0, 1, 4, 9, 16], 0:4; modified = true, cache_parameters = cached, options...)
+        @test A.b == [0, 3 // 2, 11 // 3, 23 // 4, 39 // 5]
+        @test A(3 // 2) == 107 // 48
+        @test DataInterpolations.derivative(A, 3 // 2) == 77 // 24
     end
 end
 
@@ -171,5 +204,16 @@ end
         )
         @test all(==(36864), DataInterpolations.derivative(A, Float16(2 / 1024)))
         @test all(==(18), A(2.5 / 1024))
+        # The outer segments overflow; Dual knot queries into them keep the
+        # stored slope as their value.
+        B = AkimaInterpolation(
+            layout(Float16[-52, -36, 0, 36, 52]),
+            Float16.(0:4) ./ Float16(1024); tol = 0.5, cache_parameters = cached
+        )
+        for (knot, direction) in ((1, -1), (3, 1))
+            k = Float16(knot / 1024)
+            dual = DataInterpolations.derivative(B, ForwardDiff.Dual{:knot}(k, Float16(direction)))
+            @test all(==(36864), ForwardDiff.value.(dual))
+        end
     end
 end
