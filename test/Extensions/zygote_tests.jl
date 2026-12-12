@@ -153,6 +153,20 @@ end
         AkimaInterpolation, u_vov, t,
         name = "Akima Interpolation with vector of vectors input"
     )
+    # Reverse mode queries knots with plain floats; the derivative must keep its
+    # time dependence there. Akima reproduces this quadratic.
+    tq = [0.0, 1.0, 2.0, 3.0]
+    for cached in (false, true), uq in (tq .^ 2, Matrix(hcat(tq .^ 2, tq .^ 2)'))
+        A = AkimaInterpolation(uq, tq; cache_parameters = cached)
+        f = x -> DataInterpolations.derivative(A, x)
+        for knot in (1.0, 3.0)
+            if uq isa AbstractVector
+                @test only(Zygote.gradient(f, knot)) ≈ 2.0
+            else
+                @test vec(only(Zygote.jacobian(f, knot))) ≈ [2.0, 2.0]
+            end
+        end
+    end
 end
 
 @testset "QuadraticSpline" begin

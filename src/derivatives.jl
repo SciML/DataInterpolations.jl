@@ -307,19 +307,33 @@ function derivative(A::LagrangeInterpolation, t::Number, order::Int = 1)
     return ForwardDiff.derivative(τ -> -_derivative(A, -τ, iguess), -t)
 end
 
+# Only floating-point results can overflow. Generic entries, such as symbolic ones,
+# need not support `isfinite`.
+_akima_nonfinite(x) = false
+_akima_nonfinite(x::Union{AbstractFloat, Complex{<:AbstractFloat}}) = !isfinite(x)
+_akima_nonfinite(x::ForwardDiff.Dual) = _akima_nonfinite(ForwardDiff.value(x))
+
 function _derivative(A::AkimaInterpolation{<:AbstractVector{<:Number}}, t::Number, iguess)
     idx = get_idx(A, t, iguess; idx_shift = -1, side = :first)
     @inbounds begin
         j = min(idx, length(A.c))  # for smooth derivative at A.t[end]
         wj = t - A.t[idx]
-        # A neighboring segment can have overflowing coefficients at a knot.
-        # Dual time queries still need the polynomial to retain its time partials.
-        if !(t isa ForwardDiff.Dual)
-            iszero(wj) && return A.b[idx] * one(wj)
-            t == A.t[idx + 1] && return A.b[idx + 1] * one(wj)
-        end
+        # Evaluate the polynomial at knots too, so that reverse-mode AD sees its time
+        # dependence. At a segment's right knot, expand about that knot so the value
+        # is exactly the stored slope. Only when a neighboring segment's coefficients
+        # overflow at a knot, return the stored knot slope alone.
         dw = wj * A.d[j]
-        return A.b[idx] + wj * (2 * (A.c[j] + dw) + dw)
+        right = t == A.t[idx + 1]
+        du = if right
+            A.b[idx + 1] + (t - A.t[idx + 1]) * (2 * (A.c[j] + 3 * dw))
+        else
+            A.b[idx] + wj * (2 * (A.c[j] + dw) + dw)
+        end
+        if _akima_nonfinite(du)
+            iszero(wj) && return A.b[idx] * one(wj)
+            right && return A.b[idx + 1] * one(wj)
+        end
+        return du
     end
 end
 
@@ -331,11 +345,19 @@ function _derivative(A::AkimaInterpolation{<:AbstractArray}, t::Number, iguess)
         bᵢ = _u_view(A.b, idx)
         cⱼ = _u_view(A.c, j)
         dⱼ = _u_view(A.d, j)
-        if !(t isa ForwardDiff.Dual)
-            iszero(wj) && return bᵢ .* one(wj)
-            t == A.t[idx + 1] && return _u_view(A.b, idx + 1) .* one(wj)
+        right = t == A.t[idx + 1]
+        du = if right
+            bᵣ = _u_view(A.b, idx + 1)
+            wr = t - A.t[idx + 1]
+            @. bᵣ + wr * (2 * (cⱼ + 3 * (wj * dⱼ)))
+        else
+            @. bᵢ + wj * (2 * (cⱼ + wj * dⱼ) + wj * dⱼ)
         end
-        return @. bᵢ + wj * (2 * (cⱼ + wj * dⱼ) + wj * dⱼ)
+        if any(_akima_nonfinite, du)
+            iszero(wj) && return bᵢ .* one(wj)
+            right && return _u_view(A.b, idx + 1) .* one(wj)
+        end
+        return du
     end
 end
 
