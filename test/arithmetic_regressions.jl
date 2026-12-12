@@ -148,11 +148,16 @@ end
 
 @testset "Exact small-rational Akima cutoffs" begin
     # `Rational{I}(1.0e-9)` has a denominator near `typemax(I)`, so the cutoff
-    # used to overflow for makima on small rational tables.
+    # used to overflow for makima on small rational tables. For Int8 and Int16,
+    # `rationalize(I, 1.0e-9) == 0`, and classic Akima weights stay in that type,
+    # so the cutoff is zero and must never be divided by.
     makima(u, t; kw...) = AkimaInterpolation(u, t; modified = true, kw...)
     # Exact (value, derivative) at t = 3//2 for Akima, makima and MonotonicMakima.
+    k3 = ((9 // 8, 3 // 1), (369 // 320, 519 // 160), (81 // 80, 141 // 40))
     cases = (
-        (Rational{Int32}, 3, ((9 // 8, 3 // 1), (369 // 320, 519 // 160), (81 // 80, 141 // 40))),
+        (Rational{Int8}, 3, k3),
+        (Rational{Int16}, 3, k3),
+        (Rational{Int32}, 3, k3),
         (Rational{Int64}, 2, ((3 // 4, 2 // 1), (123 // 160, 173 // 80), (27 // 40, 47 // 20))),
     )
     for (T, k, expected) in cases, cached in (false, true)
@@ -164,4 +169,59 @@ end
             @test DataInterpolations.derivative(A, 3 // 2) isa Rational
         end
     end
+    # With a zero cutoff, zero weights still give the default slope and positive
+    # weights the weighted slope; knot 6 has equal weights (weighted == default).
+    for T in (Rational{Int8}, Rational{Int16}), cached in (false, true)
+        A = AkimaInterpolation(T[0, 0, 0, 0, 1, 4], 0:5; cache_parameters = cached)
+        @test A.b == [0, 0, 0, 0, 5 // 3, 4]
+        @test A(9 // 2) == 53 // 24
+    end
+end
+
+@testset "Rational Akima blends only inside the cutoff band" begin
+    function slopes(u, t, modified)
+        b, m = similar(u), similar(u, length(u) + 3)
+        DataInterpolations._akima_slopes!(b, m, u, t, Val(modified))
+        return b
+    end
+    # Computing the band blend for every knot overflowed although the selected
+    # slopes fit. The segment coefficients of this table do not fit Rational{Int32},
+    # so check its knot slopes directly.
+    u = Rational{Int32}[0, 0, 1, 40002, 80006]
+    @test slopes(u, 0:4, false) == [-1 // 2, 1 // 40001, 10001, 1600280003 // 40003, 80011 // 2]
+    # makima with K = 232810102, M = K + 475844027: b = [-3K/8, 3K²/(3M + 4K),
+    # K(2M + 3K)/(5M + 6K), -(13M² + 10KM + K²)/(10M + 6K)].
+    u = Rational{Int64}[0, 0, 232810102, -475844027]
+    @test slopes(u, 0:3, true) == [
+        -349215153 // 4, 162601630779751212 // 3057202795,
+        164188436963391176 // 1646710419, -8232497713279094317 // 8483401902,
+    ]
+    for cached in (false, true)
+        u = Rational{Int32}[0, 0, 1, 3935]
+        A = AkimaInterpolation(u, 0:3; cache_parameters = cached)
+        @test A.b == [-1 // 2, 1 // 3934, 7867 // 3934, 11801 // 2]
+        @test A(3 // 2) == 3935 // 15736
+        @test DataInterpolations.derivative(A, 3 // 2) == 1
+        @test A(5 // 2) == 9683049 // 7868
+        @test DataInterpolations.derivative(A, 5 // 2) == 34818851 // 7868
+        # makima slopes [-3//8, 3//11804, 31469//19670, 201153289//39334] after the
+        # sign pass: [0, 0, 31469//19670, 201153289//39334].
+        A = MonotonicMakimaInterpolation(u, 0:3; cache_parameters = cached)
+        @test A(3 // 2) == 47211 // 157360
+        @test DataInterpolations.derivative(A, 3 // 2) == 86551 // 78680
+    end
+    # Knot 3 of [0, 0, 0, 0, 1, 1 + B] has weight 1 and the largest weight is
+    # 2(B - 1), so the cutoff is (B - 1) / 5 * 10^-8. B = 750000001 puts knot 3
+    # inside the band with λ = 1/3 between the default 1/2 and the weighted 0;
+    # B = 500000001 and 1000000001 hit the band's upper and lower edges.
+    for (B, b3) in ((750000001, 1 // 3), (500000001, 0 // 1), (1000000001, 1 // 2)),
+            cached in (false, true)
+        A = AkimaInterpolation(Rational{Int64}[0, 0, 0, 0, 1, 1 + B], 0:5; cache_parameters = cached)
+        @test A.b == [0, 0, b3, 0, (2B - 1) // B, (3B - 1) // 2]
+        @test DataInterpolations.derivative(A, 2 // 1) == b3
+        @test A(5 // 2) == b3 / 8
+        @test DataInterpolations.derivative(A, 5 // 2) == -b3 / 4
+    end
+    # The branch-free float kernel blends in the band too.
+    @test AkimaInterpolation(Float64[0, 0, 0, 0, 1, 750000002], 0:5).b[3] ≈ 1 / 3
 end

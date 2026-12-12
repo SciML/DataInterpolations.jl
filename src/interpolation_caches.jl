@@ -451,27 +451,48 @@ function _akima_slopes!(
             if modified
                 w1 = abs(mrr - mr) + abs(mrr / 2 + mr / 2)
                 w2 = abs(ml - mll) + abs(ml / 2 + mll / 2)
-                bdefault = (m[i + 1] + m[i + 2]) / 2
+                p, q = m[i + 1], m[i + 2]
             else
                 w1 = abs(mrr - mr)
                 w2 = abs(ml - mll)
-                bdefault = (m[i + 3] + m[i]) / 2
+                p, q = m[i + 3], m[i]
             end
             w12 = half ? w1 / 2 + w2 / 2 : w1 + w2
-            # Weights up to `tol / 2` are rounding noise and give `bdefault`, weights above
-            # `tol` the weighted slope; the band between blends the two linearly so `b` is
-            # continuous in `u`. Scaling by `s = max(w1, w2)` keeps `w * m` finite.
-            # `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries.
-            full = w12 > tol
-            part = w12 > tol / 2
-            s = ifelse(part, ifelse(w1 > w2, w1, w2), oneunit(w12))
-            denom = ifelse(part, w1 / s + w2 / s, one(w12))
-            bw = (w1 / s / denom) * m[i + 1] + (w2 / s / denom) * m[i + 2]
-            λ = 2 * (w12 / ifelse(part, tol, oneunit(tol))) - 1
-            b[i] = ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
+            b[i] = _akima_knot_slope(w1, w2, w12, tol, m[i + 1], m[i + 2], p, q)
         end
     end
     return nothing
+end
+
+# Knot slope from the weights `w1`, `w2` (sum `w12`) of the secants `ml`, `mr`.
+# Weights up to `tol / 2` are rounding noise and give `bdefault = (p + q) / 2`,
+# weights above `tol` the weighted slope; the band between blends the two linearly
+# so the slope is continuous in `u`. Scaling by `s = max(w1, w2)` keeps `w * m` finite.
+# `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries. For
+# floating-point weights the discarded branches at worst produce Inf or NaN.
+@inline function _akima_knot_slope(w1, w2, w12, tol, ml, mr, p, q)
+    bdefault = (p + q) / 2
+    full = w12 > tol
+    part = w12 > tol / 2
+    s = ifelse(part, ifelse(w1 > w2, w1, w2), oneunit(w12))
+    denom = ifelse(part, w1 / s + w2 / s, one(w12))
+    bw = (w1 / s / denom) * ml + (w2 / s / denom) * mr
+    λ = 2 * (w12 / ifelse(part, tol, oneunit(tol))) - 1
+    return ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
+end
+
+# Rational arithmetic throws on overflow and on `0 * (1 // 0)`, so it only evaluates
+# the selected branch. A zero cutoff (`rationalize(Int16, 1.0e-9) == 0`) then leaves
+# the band empty instead of dividing by it.
+function _akima_knot_slope(w1, w2, w12::Rational, tol, ml, mr, p, q)
+    w12 > tol / 2 || return (p + q) / 2
+    s = ifelse(w1 > w2, w1, w2)
+    denom = w1 / s + w2 / s
+    bw = (w1 / s / denom) * ml + (w2 / s / denom) * mr
+    w12 > tol && return bw
+    bdefault = (p + q) / 2
+    λ = 2 * (w12 / tol) - 1
+    return bdefault + λ * (bw - bdefault)
 end
 
 # In-place scalar kernel for computing the Akima / makima coefficients.
