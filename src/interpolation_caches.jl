@@ -411,6 +411,15 @@ _akima_weight_value(x::Complex{Float16}) = ComplexF32(x)
 # Compare values rather than Dual partials at zero weights, including nested AD.
 _akima_primal(x) = x
 _akima_primal(x::ForwardDiff.Dual) = _akima_primal(ForwardDiff.value(x))
+# Convert the product so a tiny tolerance can give a representable floating cutoff.
+_akima_cutoff(tol, w) = oftype(w, tol * w)
+# Exact weights rationalize the tolerance first: `Rational{Int64}(1.0e-9)` has a
+# denominator near `typemax(Int64)`. Both factors then fit `I`, so their product
+# fits the widened type, which also leaves room to halve it for the blend band.
+function _akima_cutoff(tol, w::Rational{I}) where {I}
+    r = tol isa Union{Integer, Rational} ? convert(Rational{I}, tol) : rationalize(I, float(tol))
+    return widen(r) * widen(w)
+end
 _akima_sum_overflows(x) = false
 _akima_sum_overflows(x::AbstractFloat) = isinf(x)
 _akima_sum_overflows(x::ForwardDiff.Dual) = _akima_sum_overflows(ForwardDiff.value(x))
@@ -473,9 +482,8 @@ function _akima_slopes!(
             w12_half = T <: Rational ? w12 : w1 / 2 + w2 / 2
             wmax_half = ifelse(w12_half > wmax_half, w12_half, wmax_half)
         end
-        # Convert the product so a tiny tolerance can give a representable cutoff.
         half = _akima_sum_overflows(wmax)
-        cutoff = oftype(wmax, tol * (half ? wmax_half : wmax))
+        cutoff = _akima_cutoff(tol, half ? wmax_half : wmax)
 
         # Second pass: coefficients
         for i in 1:n

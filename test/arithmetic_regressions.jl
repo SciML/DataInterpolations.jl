@@ -125,6 +125,34 @@ end
     end
 end
 
+@testset "Rational Akima cutoff" begin
+    makima(u, t; kw...) = AkimaInterpolation(u, t; modified = true, kw...)
+    # The cutoff must stay exact and leave room for its halving and blend.
+    cases = (
+        (AkimaInterpolation, Rational{Int32}, 3, 9 // 8, 3 // 1),
+        (AkimaInterpolation, Rational{Int64}, 2, 3 // 4, 2 // 1),
+        (makima, Rational{Int32}, 3, 369 // 320, 519 // 160),
+        (makima, Rational{Int64}, 2, 123 // 160, 173 // 80),
+        (MonotonicMakimaInterpolation, Rational{Int32}, 3, 81 // 80, 141 // 40),
+        (MonotonicMakimaInterpolation, Rational{Int64}, 2, 27 // 40, 47 // 20),
+    )
+    for (ctor, T, k, value, slope) in cases, cached in (false, true),
+            layout in (identity, u -> permutedims(hcat(u, u)), u -> [[v, v] for v in u])
+        A = ctor(layout(T[0, 0, k]), [0, 1, 2]; cache_parameters = cached)
+        @test all(==(value), A(3 // 2))
+        @test all(==(slope), DataInterpolations.derivative(A, 3 // 2))
+    end
+    # Weights in the blend band, and tolerances given in other number types.
+    u, t = [0, 1, 3, 3, 4, 7, 7, 8], 0:7
+    for T in (Rational{Int32}, Rational{Int64}), modified in (false, true),
+            tol in (1 // 2, 0.5, 1, 1.0e-12, 0.123456789123)
+        A = AkimaInterpolation(T.(u), t; modified, tol)
+        reference = AkimaInterpolation(float.(u), t; modified, tol = float(tol))
+        @test eltype(A.b) === T
+        @test A.b ≈ reference.b
+    end
+end
+
 @testset "Finite Float16 Akima weighted slopes" begin
     s = Float16[0, 0, -16000, 18000, -15000, 18500, 0, 0]
     samples = Float16.(cumsum([0; s]))
