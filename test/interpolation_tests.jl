@@ -7,6 +7,7 @@ using Unitful
 using LinearAlgebra
 using Symbolics
 using StaticArrays: SVector, @SVector
+using OffsetArrays: OffsetArray
 
 function test_interpolation_type(T)
     @test T <: DataInterpolations.AbstractInterpolation
@@ -2383,6 +2384,50 @@ end
         y = interp(x)
         @test y isa Array{Float64, 4}
         @test size(y) == (2, 3, 4, 3)
+    end
+end
+
+@testset "OffsetArray batch safety" begin
+    t = collect(1.0:10.0)
+    u = sin.(t)
+    mk = (
+        LinearInterpolation = (u, t) -> LinearInterpolation(u, t),
+        QuadraticInterpolation = (u, t) -> QuadraticInterpolation(u, t),
+        AkimaInterpolation = (u, t) -> AkimaInterpolation(u, t),
+        ConstantInterpolation = (u, t) -> ConstantInterpolation(u, t),
+        QuadraticSpline = (u, t) -> QuadraticSpline(u, t),
+        CubicSpline = (u, t) -> CubicSpline(u, t),
+        CubicHermiteSpline = (u, t) -> CubicHermiteSpline(cos.(t), u, t),
+        QuinticHermiteSpline = (u, t) -> QuinticHermiteSpline(-u, cos.(t), u, t),
+    )
+    q_sorted = [1.5, 2.5, 3.5]
+    q_unsorted = [3.5, 1.5, 2.5]
+    for (name, f) in pairs(mk)
+        A = f(u, t)
+        @testset "$name" begin
+            for q in (q_sorted, q_unsorted)
+                ref = A.(q)
+                out1 = zeros(3)
+                A(out1, OffsetArray(copy(q), 1))
+                @test out1 ≈ ref
+                out2 = OffsetArray(zeros(3), 1)
+                A(out2, q)
+                @test collect(out2) ≈ ref
+                out3 = OffsetArray(zeros(3), 1)
+                A(out3, OffsetArray(copy(q), 1))
+                @test collect(out3) ≈ ref
+
+                sentinel = 999.0
+                padded = fill(sentinel, length(q) + 2)
+                out_view = OffsetArray(view(padded, 2:(length(q) + 1)), -1)
+                A(out_view, OffsetArray(copy(q), 1))
+                @test collect(out_view) ≈ ref
+                @test first(padded) == last(padded) == sentinel
+            end
+            out = zeros(3)
+            A(out, q_sorted)
+            @test out ≈ A.(q_sorted)
+        end
     end
 end
 
