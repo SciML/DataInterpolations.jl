@@ -355,13 +355,14 @@ function _derivative(A::AkimaInterpolation{<:AbstractVector{<:Number}}, t::Numbe
         # Evaluate the polynomial at knots too, so that AD sees its time dependence.
         # At a segment's right knot, expand the same polynomial about that knot, so the
         # value is exactly the stored slope: with `wr = wj - h`,
-        # `b + wj (2c + 3d wj) == b₊ + wr (2c + 3d (wj + h))` and `wj + h == 2wj - wr`.
+        # `b + wj (2c + 3d wj) == b₊ + wr (2c + 3 (2 (d wj) - d wr))`.
         # Only when a neighboring segment's coefficients overflow at a knot, use the
         # stored knot slope as the primal.
         right = _akima_primal(t) == A.t[idx + 1]
         du = if right
             wr = t - A.t[idx + 1]
-            A.b[idx + 1] + wr * (2 * A.c[j] + 3 * (A.d[j] * (2 * wj - wr)))
+            dw = 2 * (A.d[j] * wj) - A.d[j] * wr
+            A.b[idx + 1] + wr * (2 * A.c[j] + 3 * dw)
         else
             dw = wj * A.d[j]
             A.b[idx] + wj * (2 * (A.c[j] + dw) + dw)
@@ -387,7 +388,7 @@ function _derivative(A::AkimaInterpolation{<:AbstractArray}, t::Number, iguess)
         du = if right
             bᵣ = _u_view(A.b, idx + 1)
             wr = t - A.t[idx + 1]
-            @. bᵣ + wr * (2 * cⱼ + 3 * (dⱼ * (2 * wj - wr)))
+            @. bᵣ + wr * (2 * cⱼ + 3 * (2 * (dⱼ * wj) - dⱼ * wr))
         else
             @. bᵢ + wj * (2 * (cⱼ + wj * dⱼ) + wj * dⱼ)
         end

@@ -277,3 +277,16 @@ end
         @test A.b ≈ reference.b
     end
 end
+
+@testset "Affine Float16 knot second derivatives" begin
+    # Gaps of 2^15 make `2 * wj` overflow Float16, so multiply `d` before doubling.
+    knots = Float16[-32768, 0, 32768]
+    layouts = (identity, u -> permutedims(hcat(u, u)), u -> [[v, v] for v in u])
+    for modified in (false, true), cached in (false, true), layout in layouts
+        A = AkimaInterpolation(layout(knots), knots; modified, cache_parameters = cached)
+        for x in knots
+            @test all(iszero, DataInterpolations.derivative(A, x, 2))
+            @test all(==(Float16(1)), DataInterpolations.derivative(A, x))
+        end
+    end
+end
