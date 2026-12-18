@@ -18,40 +18,53 @@ function ChainRulesCore.rrule(::typeof(munge_data), u, t)
 end
 
 function ChainRulesCore.rrule(
-        ::Type{LinearInterpolation}, u, t, I, p, extrapolate, cache_parameters
+        ::Type{LinearInterpolation}, u, t, I, p, extrapolation_left,
+        extrapolation_right, cache_parameters, t_props
     )
-    A = LinearInterpolation(u, t, I, p, extrapolate, cache_parameters)
+    A = LinearInterpolation(
+        u, t, I, p, extrapolation_left, extrapolation_right, cache_parameters, t_props
+    )
     function LinearInterpolation_pullback(ΔA)
         df = NoTangent()
         du = ΔA.u
         dt = NoTangent()
         dI = NoTangent()
         dp = NoTangent()
-        dextrapolate = NoTangent()
+        dextrapolation_left = NoTangent()
+        dextrapolation_right = NoTangent()
         dcache_parameters = NoTangent()
-        return df, du, dt, dI, dp, dextrapolate, dcache_parameters
+        dt_props = NoTangent()
+        return df, du, dt, dI, dp, dextrapolation_left, dextrapolation_right,
+            dcache_parameters, dt_props
     end
 
     return A, LinearInterpolation_pullback
 end
 
 function ChainRulesCore.rrule(
-        ::Type{QuadraticInterpolation}, u, t, I, p, mode, extrapolate, cache_parameters
+        ::Type{QuadraticInterpolation}, u, t, I, p, mode, extrapolation_left,
+        extrapolation_right, cache_parameters, t_props
     )
-    A = QuadraticInterpolation(u, t, I, p, mode, extrapolate, cache_parameters)
-    function LinearInterpolation_pullback(ΔA)
+    A = QuadraticInterpolation(
+        u, t, I, p, mode, extrapolation_left, extrapolation_right, cache_parameters,
+        t_props
+    )
+    function QuadraticInterpolation_pullback(ΔA)
         df = NoTangent()
         du = ΔA.u
         dt = NoTangent()
         dI = NoTangent()
         dp = NoTangent()
         dmode = NoTangent()
-        dextrapolate = NoTangent()
+        dextrapolation_left = NoTangent()
+        dextrapolation_right = NoTangent()
         dcache_parameters = NoTangent()
-        return df, du, dt, dI, dp, dmode, dextrapolate, dcache_parameters
+        dt_props = NoTangent()
+        return df, du, dt, dI, dp, dmode, dextrapolation_left, dextrapolation_right,
+            dcache_parameters, dt_props
     end
 
-    return A, LinearInterpolation_pullback
+    return A, QuadraticInterpolation_pullback
 end
 
 function u_tangent(A::LinearInterpolation, t, Δ)
