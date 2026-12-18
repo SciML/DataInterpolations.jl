@@ -245,7 +245,7 @@ _output_size(::AbstractVector{<:Number}) = ()
 _output_size(u::AbstractVector) = size(first(u))
 _output_size(u::AbstractArray) = Base.front(size(u))
 
-export LinearInterpolation, QuadraticInterpolation, LagrangeInterpolation,
+export LinearInterpolation, SmoothedLinearInterpolation, QuadraticInterpolation, LagrangeInterpolation,
     AkimaInterpolation, ConstantInterpolation, SmoothedConstantInterpolation,
     QuadraticSpline, CubicSpline, BSplineInterpolation, BSplineApprox,
     CubicHermiteSpline, PCHIPInterpolation, QuinticHermiteSpline,

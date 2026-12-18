@@ -765,3 +765,52 @@ _first(u::AbstractArray) = _u_view(u, firstindex(u, ndims(u)))
 
 _last(u::AbstractVector) = last(u)
 _last(u::AbstractArray) = _u_view(u, lastindex(u, ndims(u)))
+
+# Compute the spline parametrization value s ∈ [0,1]
+function S(A::SmoothedLinearInterpolation, t, idx)
+    (; Δt, t_tilde, λ) = A.p
+    forward = Δt[idx] <= Δt[idx + 1]
+    # Start at the smaller spacing so the discriminant is a sum of nonnegative terms.
+    start, stop, tdiff = if forward
+        Δt[idx], Δt[idx + 1], t - t_tilde[2idx - 1]
+    else
+        Δt[idx + 1], Δt[idx], t_tilde[2idx] - t
+    end
+    @assert tdiff >= 0
+
+    # Normalize by the larger spacing and rationalize the quadratic root.
+    a = start / stop
+    q = 2 * (tdiff / stop) / λ
+    distance = q / (a + sqrt(a^2 + (1 - a) * q))
+    s = forward ? distance : 1 - distance
+    ε = 1.0e-5
+    @assert -ε <= s <= 1 + ε "s should be in [0,1], got $s."
+    return s
+end
+
+# Compute the value of a spline section of SmoothedLinearInterpolation
+# as a function of t
+function U(A::SmoothedLinearInterpolation, t, idx)
+    s = S(A, t, idx)
+    return U_s(A, s, idx)
+end
+
+# Compute the value of a spline section of SmoothedLinearInterpolation
+# as a function of the spline parametrization value s
+function U_s(A::SmoothedLinearInterpolation, s, idx)
+    (; Δu, ΔΔu, u_tilde, λ) = A.p
+    Δuᵢ = Δu[idx]
+    ΔΔuᵢ = ΔΔu[idx]
+    return λ / 2 * ΔΔuᵢ * s^2 + λ * Δuᵢ * s + u_tilde[2 * idx - 1]
+end
+
+# Compute the derivative of a spline section of SmoothedLinearInterpolation
+# as a function of t
+function U_deriv(A::SmoothedLinearInterpolation, t, idx)
+    (; Δu, Δt) = A.p
+    s = S(A, t, idx)
+    # Divide dU/ds by dT/ds. Both contain the same factor of λ.
+    du = (1 - s) * Δu[idx] + s * Δu[idx + 1]
+    dt = (1 - s) * Δt[idx] + s * Δt[idx + 1]
+    return du / dt
+end
