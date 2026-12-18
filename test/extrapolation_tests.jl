@@ -72,11 +72,15 @@ end
         @test A([t_eval]) isa Vector{typeof(2.0u"m")}
     end
 
-    A = ConstantInterpolation(u_un, t_un; extrapolation = ExtrapolationType.Linear)
-    for t_eval in (0.0u"s", 3.0u"s")
-        @test DataInterpolations.derivative(A, t_eval) === 0.0u"m/s"
-        @test DataInterpolations.derivative(A, t_eval, 2) === 0.0u"m/s^2"
-        @test DataInterpolations.derivative(A, t_eval, 2.0) === 0.0u"m/s^2"
+    for extrapolation_type in (
+            ExtrapolationType.Constant, ExtrapolationType.Linear, ExtrapolationType.Extension,
+        )
+        A = ConstantInterpolation(u_un, t_un; extrapolation = extrapolation_type)
+        for t_eval in (0.0u"s", 3.0u"s")
+            @test DataInterpolations.derivative(A, t_eval) === 0.0u"m/s"
+            @test DataInterpolations.derivative(A, t_eval, 2) === 0.0u"m/s^2"
+            @test DataInterpolations.derivative(A, t_eval, 2.0) === 0.0u"m/s^2"
+        end
     end
 
     # Each channel keeps its own units.
@@ -123,6 +127,12 @@ end
     @test @inferred(A(t_eval)) == 3.0u"m"
     @test @inferred(A([t_eval])) == [3.0u"m"]
     @test A([t_eval]) isa Vector{typeof(3.0u"m")}
+
+    A = LinearInterpolation(u_un, t_un; extrapolation = ExtrapolationType.Constant)
+    for t_eval in (0.0u"s", 3.0u"s")
+        @test DataInterpolations.derivative(A, t_eval) === 0.0u"m/s"
+        @test DataInterpolations.derivative(A, t_eval, 2) === 0.0u"m/s^2"
+    end
 end
 
 @testset "Constant Interpolation" begin
@@ -261,6 +271,18 @@ end
         @test DataInterpolations.derivative(A, t_eval) == [0 0; 0 0]
     end
 
+    # Samples of different lengths: the derivative has the shape of the boundary sample.
+    for extrapolation_type in (ExtrapolationType.Constant, ExtrapolationType.Linear)
+        A = ConstantInterpolation(
+            [[1.0], [4.0, 3.0], [9.0, 1.0, 2.0]], [0.0, 1.0, 3.0];
+            extrapolation = extrapolation_type
+        )
+        for order in (1, 2)
+            @test DataInterpolations.derivative(A, -1.0, order) == [0.0]
+            @test DataInterpolations.derivative(A, 4.0, order) == [0.0, 0.0, 0.0]
+        end
+    end
+
     # Abstractly typed integer samples give `Int` zeros, not zeros of the stored type.
     u_int = Integer[0x01 0x04 0x09; 0x02 0x03 0x01]
     A = ConstantInterpolation(
@@ -390,6 +412,15 @@ end
     @test DataInterpolations.derivative(A, t_eval) == df(t_eval)
     @test DataInterpolations.derivative(A, t_eval, 2) == -3
     @test DataInterpolations.integral(A, t_eval) ≈ 5.25
+
+    # Mirroring flips the slope but not the curvature.
+    A = QuadraticInterpolation(
+        [0.0, 1.0, 9.0], [0.0, 1.0, 3.0]; extrapolation = ExtrapolationType.Reflective
+    )
+    for t_eval in (-1.5, 4.5)
+        @test DataInterpolations.derivative(A, t_eval) ≈ -3.0
+        @test DataInterpolations.derivative(A, t_eval, 2) ≈ 2.0
+    end
 
     #Matrix u tests
     u = [1.0 3.0 2.0; 1.0 3.0 2.0]
