@@ -153,6 +153,35 @@ end
         AkimaInterpolation, u_vov, t,
         name = "Akima Interpolation with vector of vectors input"
     )
+    # Reverse mode queries knots with plain floats; the derivative must keep its
+    # time dependence there. Akima reproduces the quadratic. For the cubic (`d != 0`)
+    # the knot gradient is the left segment's `2c + 6dh`, or `2c` at the first knot.
+    layouts = (identity, u -> Matrix(hcat(u, u)'), u -> [[v, v] for v in u])
+    tq = [0.0, 1.0, 2.0, 3.0]
+    tc = collect(0.0:4.0)
+    cubic = AkimaInterpolation(tc .^ 3, tc)
+    c, d = cubic.c, cubic.d
+    left = [2c[1]; [2c[j] + 6d[j] for j in 1:4]]
+    D = DataInterpolations.derivative
+    function knot_gradient(A, x)
+        return D(A, x) isa Number ? only(Zygote.gradient(y -> D(A, y), x)) :
+            vec(only(Zygote.jacobian(y -> D(A, y), x)))
+    end
+    for cached in (false, true), layout in layouts
+        A = AkimaInterpolation(layout(tq .^ 2), tq; cache_parameters = cached)
+        for knot in tq
+            @test all(≈(2.0), knot_gradient(A, knot))
+        end
+        B = AkimaInterpolation(layout(tc .^ 3), tc; cache_parameters = cached)
+        for (k, knot) in enumerate(tc)
+            @test all(≈(left[k]), knot_gradient(B, knot))
+        end
+        # Nested ForwardDiff from the left at interior knots: the left segment's `6d`.
+        for j in 1:3
+            third = ForwardDiff.derivative(s -> ForwardDiff.derivative(r -> D(B, -r), s), -tc[j + 1])
+            @test all(≈(6d[j]), third)
+        end
+    end
 end
 
 @testset "QuadraticSpline" begin
