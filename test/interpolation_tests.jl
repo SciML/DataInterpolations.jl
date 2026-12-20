@@ -2482,7 +2482,7 @@ f_cubic_spline = c -> square(CubicSpline, c)
         if T === String
             @test iszero_allocations(_u0, t0)
             @test u === _u0
-            @test t === t
+            @test t === t0
         end
     end
 end
@@ -2495,6 +2495,21 @@ end
     ts = [1.0, 3.0, 2.0, 4.0]
     @test_throws ArgumentError LinearInterpolation([us'; us'], ts)
     @test_throws ArgumentError LinearInterpolation(reshape(vcat(us, us), 2, 1, 4), ts)
+end
+
+@testset "munge_data checks the order of retained time points" begin
+    values = [1.0, 9.0, 4.0, 16.0]
+    ts = [1.0, 3.0, 2.0, 4.0]
+    for u in (values, reshape(values, 1, 4), reshape(values, 1, 1, 4))
+        @test_throws ArgumentError LinearInterpolation(u, Union{Missing, Float64}[ts...])
+        @test_throws ArgumentError LinearInterpolation(u, [1.0, 3.0, 2.0, missing])
+
+        # Dropping the second sample leaves a sorted interpolation domain.
+        um = convert(Array{Union{Missing, Float64}}, u)
+        um[2] = missing
+        @test LinearInterpolation(um, ts).t == [1.0, 2.0, 4.0]
+        @test_throws ArgumentError LinearInterpolation(um, [1.0, 2.0, 4.0, 3.0])
+    end
 end
 
 @testset "user error" begin
