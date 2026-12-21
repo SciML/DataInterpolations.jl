@@ -5,7 +5,7 @@ using DataInterpolations: _interpolate, derivative, AbstractInterpolation,
     LagrangeInterpolation, AkimaInterpolation,
     BSplineInterpolation, BSplineApprox, get_idx,
     munge_data
-using ChainRulesCore: ChainRulesCore, NoTangent, Tangent
+using ChainRulesCore: ChainRulesCore, NoTangent, Tangent, unthunk
 
 function ChainRulesCore.rrule(::typeof(munge_data), u, t)
     u_out, t_out = munge_data(u, t)
@@ -25,11 +25,12 @@ function ChainRulesCore.rrule(
         u, t, I, p, extrapolation_left, extrapolation_right, cache_parameters, t_props
     )
     function LinearInterpolation_pullback(ΔA)
+        ΔA = unthunk(ΔA)
         df = NoTangent()
         du = ΔA.u
-        dt = NoTangent()
-        dI = NoTangent()
-        dp = NoTangent()
+        dt = ΔA.t
+        dI = ΔA.I
+        dp = ΔA.p
         dextrapolation_left = NoTangent()
         dextrapolation_right = NoTangent()
         dcache_parameters = NoTangent()
@@ -50,11 +51,12 @@ function ChainRulesCore.rrule(
         t_props
     )
     function QuadraticInterpolation_pullback(ΔA)
+        ΔA = unthunk(ΔA)
         df = NoTangent()
         du = ΔA.u
-        dt = NoTangent()
-        dI = NoTangent()
-        dp = NoTangent()
+        dt = ΔA.t
+        dI = ΔA.I
+        dp = ΔA.p
         dmode = NoTangent()
         dextrapolation_left = NoTangent()
         dextrapolation_right = NoTangent()
