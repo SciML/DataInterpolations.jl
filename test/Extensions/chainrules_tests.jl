@@ -94,6 +94,11 @@ end
     Δt = [0.4, -0.3, 0.2, -0.1]
     ΔI = [1.0, 2.0, 3.0]
     Δp = [0.5, -0.5, 0.25]
+    Δt_props = ChainRulesCore.Tangent{
+        DataInterpolations.FindFirstFunctions.SearchProperties{Float64}
+    }(;
+        first_val = 0.7, inv_step = -0.2
+    )
 
     A = LinearInterpolation(u, t)
     A_rrule, pullback = ChainRulesCore.rrule(
@@ -106,20 +111,28 @@ end
     Δargs = pullback(ChainRulesCore.Tangent{typeof(A)}(; u = Δu))
     @test Δargs[2] == Δu
     @test all(x -> x isa ChainRulesCore.ZeroTangent, Δargs[3:5])
-    @test all(x -> x isa ChainRulesCore.NoTangent, Δargs[[1, 6:end...]])
-    # Cotangents on `t`, `I`, and `p` must be propagated, not dropped:
+    @test all(x -> x isa ChainRulesCore.NoTangent, Δargs[[1, 6:(end - 1)...]])
+    @test Δargs[end] isa ChainRulesCore.ZeroTangent
+    # Cotangents on `t`, `I`, `p`, and `t_props` must be propagated, not
+    # dropped:
     # downstream `derivative`/`integral` differentiate through those fields.
     Δargs = pullback(
-        ChainRulesCore.Tangent{typeof(A)}(; u = Δu, t = Δt, I = ΔI, p = Δp)
-    )
-    @test Δargs[2:5] == (Δu, Δt, ΔI, Δp)
-    # A thunked cotangent must be unthunked before field access.
-    Δargs = pullback(
-        ChainRulesCore.Thunk(
-            () -> ChainRulesCore.Tangent{typeof(A)}(; u = Δu, t = Δt, I = ΔI, p = Δp)
+        ChainRulesCore.Tangent{typeof(A)}(;
+            u = Δu, t = Δt, I = ΔI, p = Δp, t_props = Δt_props
         )
     )
     @test Δargs[2:5] == (Δu, Δt, ΔI, Δp)
+    @test Δargs[end] === Δt_props
+    # A thunked cotangent must be unthunked before field access.
+    Δargs = pullback(
+        ChainRulesCore.Thunk(
+            () -> ChainRulesCore.Tangent{typeof(A)}(;
+                u = Δu, t = Δt, I = ΔI, p = Δp, t_props = Δt_props
+            )
+        )
+    )
+    @test Δargs[2:5] == (Δu, Δt, ΔI, Δp)
+    @test Δargs[end] === Δt_props
 
     Q = QuadraticInterpolation(u, t)
     Q_rrule, pullback = ChainRulesCore.rrule(
@@ -130,17 +143,24 @@ end
     Δargs = pullback(ChainRulesCore.Tangent{typeof(Q)}(; u = Δu))
     @test Δargs[2] == Δu
     @test all(x -> x isa ChainRulesCore.ZeroTangent, Δargs[3:5])
-    @test all(x -> x isa ChainRulesCore.NoTangent, Δargs[[1, 6:end...]])
+    @test all(x -> x isa ChainRulesCore.NoTangent, Δargs[[1, 6:(end - 1)...]])
+    @test Δargs[end] isa ChainRulesCore.ZeroTangent
     Δargs = pullback(
-        ChainRulesCore.Tangent{typeof(Q)}(; u = Δu, t = Δt, I = ΔI, p = Δp)
-    )
-    @test Δargs[2:5] == (Δu, Δt, ΔI, Δp)
-    Δargs = pullback(
-        ChainRulesCore.Thunk(
-            () -> ChainRulesCore.Tangent{typeof(Q)}(; u = Δu, t = Δt, I = ΔI, p = Δp)
+        ChainRulesCore.Tangent{typeof(Q)}(;
+            u = Δu, t = Δt, I = ΔI, p = Δp, t_props = Δt_props
         )
     )
     @test Δargs[2:5] == (Δu, Δt, ΔI, Δp)
+    @test Δargs[end] === Δt_props
+    Δargs = pullback(
+        ChainRulesCore.Thunk(
+            () -> ChainRulesCore.Tangent{typeof(Q)}(;
+                u = Δu, t = Δt, I = ΔI, p = Δp, t_props = Δt_props
+            )
+        )
+    )
+    @test Δargs[2:5] == (Δu, Δt, ΔI, Δp)
+    @test Δargs[end] === Δt_props
 end
 
 @testset "constructor rrules: Zygote vs ForwardDiff" begin
@@ -165,6 +185,32 @@ end
             @test g_zygote !== nothing
             @test g_zygote ≈ g_forward
         end
+    end
+    # Translated-window invariance: shifting a uniform grid and the
+    # integration window (set from `A.t_props.first_val`, i.e. through the
+    # `search_properties` argument) together leaves the integral unchanged,
+    # so the gradient must be zero. Dropping the `t_props` cotangent in the
+    # constructor pullbacks breaks the cancellation.
+    FFF = DataInterpolations.FindFirstFunctions
+    function shifted_window(make, x)
+        t_shifted = [1.0, 2.0, 3.0, 4.0] .+ x
+        props = FFF.SearchProperties(t_shifted; is_uniform = true)
+        A = make(t_shifted, props)
+        a = A.t_props.first_val + 0.25
+        return DataInterpolations.integral(A, a, a + 0.5)
+    end
+    shifted_constructors = (
+        (t_new, props) -> LinearInterpolation(u, t_new; search_properties = props),
+        (t_new, props) -> QuadraticInterpolation(u, t_new; search_properties = props),
+        (t_new, props) -> QuadraticInterpolation(
+            u, t_new, :Backward; search_properties = props
+        ),
+    )
+    for make in shifted_constructors
+        f = x -> shifted_window(make, x)
+        g_zygote = only(Zygote.gradient(f, 10.0))
+        @test g_zygote ≈ 0.0 atol = 1.0e-10
+        @test g_zygote ≈ ForwardDiff.derivative(f, 10.0) atol = 1.0e-10
     end
     # `SVector` inputs: with plain `Vector`s Zygote cannot differentiate
     # the in-place cache construction at all (pre-existing limitation).

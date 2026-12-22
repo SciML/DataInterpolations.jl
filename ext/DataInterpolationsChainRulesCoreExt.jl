@@ -34,7 +34,7 @@ function ChainRulesCore.rrule(
         dextrapolation_left = NoTangent()
         dextrapolation_right = NoTangent()
         dcache_parameters = NoTangent()
-        dt_props = NoTangent()
+        dt_props = ΔA.t_props
         return df, du, dt, dI, dp, dextrapolation_left, dextrapolation_right,
             dcache_parameters, dt_props
     end
@@ -61,7 +61,7 @@ function ChainRulesCore.rrule(
         dextrapolation_left = NoTangent()
         dextrapolation_right = NoTangent()
         dcache_parameters = NoTangent()
-        dt_props = NoTangent()
+        dt_props = ΔA.t_props
         return df, du, dt, dI, dp, dmode, dextrapolation_left, dextrapolation_right,
             dcache_parameters, dt_props
     end
