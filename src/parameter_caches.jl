@@ -84,6 +84,44 @@ function linear_interpolation_parameters(u::AbstractArray, t, idx)
     end
 end
 
+struct SmoothedLinearParameterCache{uType, tType, λType}
+    Δu::uType
+    Δt::tType
+    ΔΔu::uType
+    u_tilde::uType
+    t_tilde::tType
+    slope::uType
+    λ::λType
+end
+
+function get_spline_ends(u, Δu, λ)
+    u_tilde = zeros(2 * length(u))
+    u_tilde[1] = u[1]
+    u_tilde[2:2:(end - 1)] = u[1:(end - 1)] .+ (λ / 2) .* Δu[2:(end - 1)]
+    u_tilde[3:2:end] = u[2:end] .- (λ / 2) .* Δu[2:(end - 1)]
+    u_tilde[end] = u[end]
+    return u_tilde
+end
+
+function SmoothedLinearParameterCache(u::AbstractVector, t, λ, cache_parameters)
+    @assert cache_parameters "Parameter caching is mandatory for SmoothedLinearInterpolation"
+
+    Δu = diff(u)
+    Δt = diff(t)
+    pushfirst!(Δt, last(Δt))
+    push!(Δt, first(Δt))
+    pushfirst!(Δu, last(Δu))
+    push!(Δu, first(Δu))
+    ΔΔu = diff(Δu)
+    u_tilde = get_spline_ends(u, Δu, λ)
+    t_tilde = get_spline_ends(t, Δt, λ)
+    slope = Δu ./ Δt
+
+    return SmoothedLinearParameterCache(
+        Δu, Δt, ΔΔu, u_tilde, t_tilde, slope, λ
+    )
+end
+
 struct SmoothedConstantParameterCache{dType, cType}
     d::dType
     c::cType
