@@ -5,7 +5,17 @@ using DataInterpolations: _interpolate, derivative, AbstractInterpolation,
     LagrangeInterpolation, AkimaInterpolation,
     BSplineInterpolation, BSplineApprox, get_idx,
     munge_data
-using ChainRulesCore: ChainRulesCore, NoTangent, Tangent, unthunk
+using ChainRulesCore: ChainRulesCore, NoTangent, Tangent, ZeroTangent, unthunk
+
+# `A.iguesser.v === A.t`: the guesser holds an alias of the knot vector, so a
+# cotangent arriving through `iguesser.v` is a cotangent on `t` itself and
+# must be summed into the `t` slot, not dropped. The guesser's other fields
+# (`idx_prev`, `linear_lookup`) are discrete search state with no tangent.
+function _t_tangent(ΔA)
+    Δiguesser = unthunk(ΔA.iguesser)
+    Δv = Δiguesser isa Tangent ? unthunk(Δiguesser.v) : ZeroTangent()
+    return unthunk(ΔA.t) + Δv
+end
 
 function ChainRulesCore.rrule(::typeof(munge_data), u, t)
     u_out, t_out = munge_data(u, t)
@@ -28,7 +38,7 @@ function ChainRulesCore.rrule(
         ΔA = unthunk(ΔA)
         df = NoTangent()
         du = ΔA.u
-        dt = ΔA.t
+        dt = _t_tangent(ΔA)
         dI = ΔA.I
         dp = ΔA.p
         dextrapolation_left = NoTangent()
@@ -54,7 +64,7 @@ function ChainRulesCore.rrule(
         ΔA = unthunk(ΔA)
         df = NoTangent()
         du = ΔA.u
-        dt = ΔA.t
+        dt = _t_tangent(ΔA)
         dI = ΔA.I
         dp = ΔA.p
         dmode = NoTangent()

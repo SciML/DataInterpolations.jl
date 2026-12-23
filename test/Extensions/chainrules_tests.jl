@@ -95,9 +95,15 @@ end
     ΔI = [1.0, 2.0, 3.0]
     Δp = [0.5, -0.5, 0.25]
     Δt_props = ChainRulesCore.Tangent{
-        DataInterpolations.FindFirstFunctions.SearchProperties{Float64}
+        DataInterpolations.FindFirstFunctions.SearchProperties{Float64},
     }(;
         first_val = 0.7, inv_step = -0.2
+    )
+    # `iguesser.v` aliases `t`, so its cotangent must land in the `t` slot.
+    Δiguesser = ChainRulesCore.Tangent{
+        DataInterpolations.FindFirstFunctions.Guesser{Vector{Float64}},
+    }(;
+        v = Δt
     )
 
     A = LinearInterpolation(u, t)
@@ -133,6 +139,14 @@ end
     )
     @test Δargs[2:5] == (Δu, Δt, ΔI, Δp)
     @test Δargs[end] === Δt_props
+    # A cotangent through `iguesser.v` (an alias of `t`) is summed into
+    # the `t` slot, alone and together with a direct `t` cotangent.
+    Δargs = pullback(ChainRulesCore.Tangent{typeof(A)}(; iguesser = Δiguesser))
+    @test Δargs[3] == Δt
+    Δargs = pullback(
+        ChainRulesCore.Tangent{typeof(A)}(; t = Δt, iguesser = Δiguesser)
+    )
+    @test Δargs[3] == 2 .* Δt
 
     Q = QuadraticInterpolation(u, t)
     Q_rrule, pullback = ChainRulesCore.rrule(
@@ -161,6 +175,26 @@ end
     )
     @test Δargs[2:5] == (Δu, Δt, ΔI, Δp)
     @test Δargs[end] === Δt_props
+    Δargs = pullback(ChainRulesCore.Tangent{typeof(Q)}(; iguesser = Δiguesser))
+    @test Δargs[3] == Δt
+    Δargs = pullback(
+        ChainRulesCore.Tangent{typeof(Q)}(; t = Δt, iguesser = Δiguesser)
+    )
+    @test Δargs[3] == 2 .* Δt
+
+    # End-to-end: reading the knots through the guesser alias, through
+    # `t` directly, and through both must give gradients of 1, 1, and 2
+    # per knot respectively.
+    t_alias = [0.0, 0.8, 2.0, 3.2]
+    for C in (LinearInterpolation, QuadraticInterpolation)
+        @test only(Zygote.gradient(t -> sum(C(u, t).iguesser.v), t_alias)) ==
+            ones(length(t_alias))
+        @test only(Zygote.gradient(t -> sum(C(u, t).t), t_alias)) ==
+            ones(length(t_alias))
+        @test only(
+            Zygote.gradient(t -> sum(C(u, t).t) + sum(C(u, t).iguesser.v), t_alias)
+        ) == fill(2.0, length(t_alias))
+    end
 end
 
 @testset "constructor rrules: Zygote vs ForwardDiff" begin
