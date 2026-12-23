@@ -52,38 +52,56 @@ function derivative(A, t, order = 1)
     end
 end
 
-# Zero of the derivative's value type, shaped like one data point.
-function _zero_derivative(A)
-    u₁ = _first(A.u)
-    t₁ = one(A.t[1])
-    return @. zero(u₁ / t₁)
+# Zero of the `order`-th derivative's value type, shaped like data point `idx`.
+function _zero_derivative(A, idx, order)
+    uᵢ = _u_view(A.u, idx)
+    t₁ = oneunit(first(A.t))
+    return (order == 1) ? @.(zero(uᵢ / t₁)) : @.(zero(uᵢ / t₁^2))
 end
 
 function _linear_extrapolation_derivative(A, t, idx, order)
-    return (order == 1) ? _derivative(A, t, idx) : _zero_derivative(A)
+    return (order == 1) ? _derivative(A, t, idx) : _zero_derivative(A, idx, order)
 end
 
 # `ConstantInterpolation` extrapolates `Linear` with the boundary value, so the slope is
 # zero, not the `NaN` derivative at the boundary knot. With plain number knots the zero has
-# the type and shape of that derivative: `zero(u₁)` for packed samples, and a zero of the
+# the type and shape of that derivative: `zero(uᵢ)` for packed samples, and a zero of the
 # declared element type where `typed_nan` gives one. Other elements, and all elements with
 # Unitful knots, get their own zero so they keep their units.
 function _linear_extrapolation_derivative(A::ConstantInterpolation, t, idx, order)
-    u₁ = _first(A.u)
+    order == 1 || return _zero_derivative(A, idx, order)
+    uᵢ = _u_view(A.u, idx)
     t₁ = oneunit(first(A.t))
-    order == 1 || return @. zero(u₁ / t₁^2)
     dense = A.u isa Union{AbstractMatrix, AbstractVector{<:AbstractVector}}
     z = if !(t₁ isa Real)
-        map(x -> zero(x / t₁), u₁)
-    elseif u₁ isa AbstractArray && !dense
-        zero(u₁)
-    elseif (T = eltype(dense ? u₁ : A.u)) <: Union{Integer, AbstractFloat}
+        map(x -> zero(x / t₁), uᵢ)
+    elseif uᵢ isa AbstractArray && !dense
+        zero(uᵢ)
+    elseif (T = eltype(dense ? uᵢ : A.u)) <: Union{Integer, AbstractFloat}
         z₀ = zero(T)
-        map(_ -> z₀, u₁)
+        map(_ -> z₀, uᵢ)
     else
-        map(zero, u₁)
+        map(zero, uᵢ)
     end
     return dense ? convert(Array, z) : z
+end
+
+function _extension_derivative(A, t, idx, order)
+    return (order == 1) ? _derivative(A, t, length(A.t)) :
+        ForwardDiff.derivative(
+            t -> begin
+                _derivative(A, t, length(A.t))
+            end, t
+        )
+end
+
+# The extended boundary segment of a `ConstantInterpolation` is flat. With Unitful knots
+# `_derivative` drops the units of `t` and ForwardDiff cannot differentiate in `t`, so
+# return the zero directly.
+function _extension_derivative(A::ConstantInterpolation, t, idx, order)
+    oneunit(first(A.t)) isa Real &&
+        return @invoke _extension_derivative(A::Any, t, idx, order)
+    return _zero_derivative(A, idx, order)
 end
 
 function _extrapolate_derivative_left(A, t, order)
@@ -91,16 +109,11 @@ function _extrapolate_derivative_left(A, t, order)
     return if extrapolation_left == ExtrapolationType.None
         throw(LeftExtrapolationError())
     elseif extrapolation_left == ExtrapolationType.Constant
-        _zero_derivative(A)
+        _zero_derivative(A, 1, order)
     elseif extrapolation_left == ExtrapolationType.Linear
         _linear_extrapolation_derivative(A, first(A.t), 1, order)
     elseif extrapolation_left == ExtrapolationType.Extension
-        (order == 1) ? _derivative(A, t, length(A.t)) :
-            ForwardDiff.derivative(
-                t -> begin
-                    _derivative(A, t, length(A.t))
-                end, t
-            )
+        _extension_derivative(A, t, 1, order)
     elseif extrapolation_left == ExtrapolationType.Periodic
         t_, _ = transformation_periodic(A, t)
         (order == 1) ? _derivative(A, t_, A.iguesser) :
@@ -113,8 +126,9 @@ function _extrapolate_derivative_left(A, t, order)
         # extrapolation_left == ExtrapolationType.Reflective
         t_, n = transformation_reflective(A, t)
         sign = isodd(n) ? -1 : 1
+        # `t_` moves with slope `sign`, so each derivative order adds a factor `sign`.
         (order == 1) ? sign * _derivative(A, t_, A.iguesser) :
-            ForwardDiff.derivative(
+            sign * ForwardDiff.derivative(
                 t -> begin
                     sign * _derivative(A, t, A.iguesser)
                 end, t_
@@ -127,16 +141,11 @@ function _extrapolate_derivative_right(A, t, order)
     return if extrapolation_right == ExtrapolationType.None
         throw(RightExtrapolationError())
     elseif extrapolation_right == ExtrapolationType.Constant
-        _zero_derivative(A)
+        _zero_derivative(A, length(A.t), order)
     elseif extrapolation_right == ExtrapolationType.Linear
         _linear_extrapolation_derivative(A, last(A.t), length(A.t), order)
     elseif extrapolation_right == ExtrapolationType.Extension
-        (order == 1) ? _derivative(A, t, length(A.t)) :
-            ForwardDiff.derivative(
-                t -> begin
-                    _derivative(A, t, length(A.t))
-                end, t
-            )
+        _extension_derivative(A, t, length(A.t), order)
     elseif extrapolation_right == ExtrapolationType.Periodic
         t_, _ = transformation_periodic(A, t)
         (order == 1) ? _derivative(A, t_, A.iguesser) :
@@ -149,8 +158,9 @@ function _extrapolate_derivative_right(A, t, order)
         # extrapolation_right == ExtrapolationType.Reflective
         t_, n = transformation_reflective(A, t)
         sign = iseven(n) ? -1 : 1
+        # `t_` moves with slope `sign`, so each derivative order adds a factor `sign`.
         (order == 1) ? sign * _derivative(A, t_, A.iguesser) :
-            ForwardDiff.derivative(
+            sign * ForwardDiff.derivative(
                 t -> begin
                     sign * _derivative(A, t, A.iguesser)
                 end, t_
