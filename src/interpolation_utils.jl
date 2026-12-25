@@ -797,6 +797,10 @@ function get_transition_ts(A::SmoothedConstantInterpolation)
     return out
 end
 
+function get_transition_ts(A::SmoothedLinearInterpolation)
+    return unique!(sort!(vcat(A.t, A.p.t_tilde)))
+end
+
 get_transition_ts(A::AbstractInterpolation) = A.t
 
 # Data points sit in the last dimension of `u`, unless `u` holds one value per
