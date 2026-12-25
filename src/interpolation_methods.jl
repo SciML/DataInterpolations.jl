@@ -495,6 +495,7 @@ function _interpolate(A::SmoothedLinearInterpolation, t::Number, iguess)
     end
 
     # Linear interpolation
+    t == last(A.t) && return last(A.u)
     return A.p.u_tilde[2 * idx] + A.p.slope[idx + 1] * (t - A.p.t_tilde[2 * idx])
 end
 

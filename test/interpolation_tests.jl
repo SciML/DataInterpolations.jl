@@ -509,6 +509,50 @@ end
 
     t_eval = A.p.t_tilde[1:(end - 1)] + diff(A.p.t_tilde) / 2
     @test A(t_eval) ≈ [3.98125, 5.25, 6.41932, 4.25, 2.01298, 2.05, 2.26875] rtol = 1.0e-4
+
+    @test_throws ArgumentError SmoothedLinearInterpolation(u, t; λ = 0)
+    @test_throws ArgumentError SmoothedLinearInterpolation(u, t; λ = 1.5)
+    @test_throws DataInterpolations.IntegralNotFoundError DataInterpolations.integral(A, first(t), last(t))
+
+    for λ in (0.25, 0.5, 1.0)
+        Aλ = SmoothedLinearInterpolation([1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]; λ)
+        @test DataInterpolations.derivative(Aλ, -1.0e-8) ≈
+            DataInterpolations.derivative(Aλ, 1.0e-8) atol = 1.0e-6
+    end
+
+    Aend = SmoothedLinearInterpolation([1.0e16, 1.0], [0.0, 1.0])
+    @test Aend(1.0) == 1.0
+    @test Aend(0.0) == 1.0e16
+
+    for (uu, tt) in (
+            ([1, 2, 4], [0, 1, 2]),
+            (Float32[1, 2, 4], Float32[0, 1, 2]),
+            (BigFloat[1, 2, 4], BigFloat[0, 1, 2]),
+        )
+        At = SmoothedLinearInterpolation(uu, tt)
+        @test At(tt[1]) == uu[1]
+        @test At(tt[end]) == uu[end]
+        @test DataInterpolations.derivative(At, tt[1]) ≈ (uu[2] - uu[1]) / (tt[2] - tt[1])
+    end
+
+    for (ua, ta) in (
+            ([0.0, 1.0, 2.000008], [0.0, 1.0, 2.000008]),
+            ([0.0, 1.0e-5, 2.9e-5], [0.0, 1.0e-5, 2.9e-5]),
+        )
+        Aa = SmoothedLinearInterpolation(ua, ta)
+        for knot in ta
+            @test Aa(knot) ≈ knot
+            @test DataInterpolations.derivative(Aa, knot) ≈ 1
+        end
+        δ = 1.0e-6 * (last(ta) - first(ta))
+        for join in Aa.p.t_tilde
+            for x in (join - δ, join, join + δ)
+                first(ta) <= x <= last(ta) || continue
+                @test Aa(x) ≈ x
+                @test DataInterpolations.derivative(Aa, x) ≈ 1
+            end
+        end
+    end
 end
 
 @testset "Quadratic Interpolation" begin

@@ -10,8 +10,8 @@ Parts of the integration interval outside the range of `A.t` are integrated over
 extrapolation, as determined by the `extrapolation_left` and `extrapolation_right`
 settings of `A`.
 
-Interpolation types with no analytical antiderivative — `LagrangeInterpolation` and
-`Curvefit` — throw an `IntegralNotFoundError`; use a numerical integrator such as
+Interpolation types with no analytical antiderivative — `LagrangeInterpolation`,
+`SmoothedLinearInterpolation`, and `Curvefit` — throw an `IntegralNotFoundError`; use a numerical integrator such as
 [Integrals.jl](https://docs.sciml.ai/Integrals/stable/) for those.
 
 # Arguments

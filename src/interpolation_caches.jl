@@ -131,15 +131,14 @@ to be in the convex hull of the boundary points of the spline and the original d
     to skip the construction-time knot probe or override its result (e.g. built with
     `is_uniform = true`). Defaults to `nothing`, which probes `t` automatically.
   - `λ`: The fraction of the interval on either side of each data point that is described by a spline section. Choose
-    in [0, 1.0], defaults to 0.25
+    in (0, 1.0], defaults to 0.25
 """
 struct SmoothedLinearInterpolation{
-        uType, tType, IType, pType, T, propsType,
+        uType, tType, pType, T, propsType,
     } <:
     AbstractInterpolation{T}
     u::uType
     t::tType
-    I::IType
     p::SmoothedLinearParameterCache{pType}
     extrapolation_left::ExtrapolationType.T
     extrapolation_right::ExtrapolationType.T
@@ -148,15 +147,15 @@ struct SmoothedLinearInterpolation{
     kind::FindFirstFunctions.StrategyKind
     cache_parameters::Bool
     @inline function SmoothedLinearInterpolation(
-            u, t, I, p, extrapolation_left, extrapolation_right,
+            u, t, p, extrapolation_left, extrapolation_right,
             cache_parameters, t_props,
         )
         kind = _resolve_strategy_kind(t, t_props)
         return new{
-            typeof(u), typeof(t), typeof(I), typeof(p.slope),
+            typeof(u), typeof(t), typeof(p.slope),
             eltype(u), typeof(t_props),
         }(
-            u, t, I, p, extrapolation_left, extrapolation_right,
+            u, t, p, extrapolation_left, extrapolation_right,
             Guesser(t), t_props, kind, cache_parameters,
         )
     end
@@ -175,10 +174,12 @@ function SmoothedLinearInterpolation(
     )
     u, t = munge_data(u, t)
     check_min_length(SmoothedLinearInterpolation, t)
+    (zero(λ) < λ <= one(λ)) ||
+        throw(ArgumentError("`λ` must satisfy 0 < λ ≤ 1, got λ = $λ"))
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     p = SmoothedLinearParameterCache(u, t, λ, cache_parameters)
     return SmoothedLinearInterpolation(
-        u, t, nothing, p, extrapolation_left,
+        u, t, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end

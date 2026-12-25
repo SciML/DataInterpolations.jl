@@ -92,13 +92,12 @@ struct SmoothedLinearParameterCache{uType, tType, λType}
     u_tilde::uType
     t_tilde::tType
     slope::uType
-    # Whether ΔΔt is sufficiently close to 0
-    degenerate_ΔΔt::Vector{Bool}
     λ::λType
 end
 
 function get_spline_ends(u, Δu, λ)
-    u_tilde = zeros(2 * length(u))
+    T = promote_type(eltype(u), eltype(Δu), typeof(λ))
+    u_tilde = Vector{T}(undef, 2 * length(u))
     u_tilde[1] = u[1]
     u_tilde[2:2:(end - 1)] = u[1:(end - 1)] .+ (λ / 2) .* Δu[2:(end - 1)]
     u_tilde[3:2:end] = u[2:end] .- (λ / 2) .* Δu[2:(end - 1)]
@@ -109,21 +108,26 @@ end
 function SmoothedLinearParameterCache(u::AbstractVector, t, λ, cache_parameters)
     @assert cache_parameters "Parameter caching is mandatory for SmoothedLinearInterpolation"
 
-    Δu = diff(u)
-    Δt = diff(t)
+    T = promote_type(eltype(u), eltype(t), typeof(λ))
+    T = T <: Integer ? float(T) : T
+    uf = T.(u)
+    tf = T.(t)
+    λ = T(λ)
+
+    Δu = diff(uf)
+    Δt = diff(tf)
     pushfirst!(Δt, last(Δt))
     push!(Δt, first(Δt))
     pushfirst!(Δu, last(Δu))
     push!(Δu, first(Δu))
     ΔΔu = diff(Δu)
     ΔΔt = diff(Δt)
-    u_tilde = get_spline_ends(u, Δu, λ)
-    t_tilde = get_spline_ends(t, Δt, λ)
+    u_tilde = get_spline_ends(uf, Δu, λ)
+    t_tilde = get_spline_ends(tf, Δt, λ)
     slope = Δu ./ Δt
-    degenerate_ΔΔt = collect(isapprox.(ΔΔt, 0, atol = 1.0e-5))
 
     return SmoothedLinearParameterCache(
-        Δu, Δt, ΔΔu, ΔΔt, u_tilde, t_tilde, slope, degenerate_ΔΔt, λ
+        Δu, Δt, ΔΔu, ΔΔt, u_tilde, t_tilde, slope, λ
     )
 end
 

@@ -131,9 +131,10 @@ end
     u = [3.8, 6.7, 1.8, 2.3]
     t = [1.05, 2.6, 6.7, 8.9]
 
-    for λ in [0.0, 0.25, 0.5]
+    for λ in [0.25, 0.5, 1.0]
         test_derivatives(
-            SmoothedLinearInterpolation, args = [u, t], name = "Smoothed Linear Interpolation (λ = $λ)"
+            SmoothedLinearInterpolation, args = [u, t], kwargs = [:λ => λ],
+            name = "Smoothed Linear Interpolation (λ = $λ)"
         )
     end
 end

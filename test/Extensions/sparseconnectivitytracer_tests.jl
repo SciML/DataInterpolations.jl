@@ -119,6 +119,32 @@ function test_hessian(t::InterpolationTest)
         end
     end
 end
+function smoothed_linear_local_der2_zero(A::SmoothedLinearInterpolation, t::Real)
+    (t <= first(A.t) || t >= last(A.t)) && return true
+    idx = clamp(searchsortedlast(A.t, t), 1, length(A.t) - 1)
+    return A.p.t_tilde[2 * idx] <= t <= A.p.t_tilde[2 * idx + 1]
+end
+
+function local_hessian_ref(t::InterpolationTest, input::Real)
+    N_IN = length(input)
+    if t.interp isa SmoothedLinearInterpolation
+        return smoothed_linear_local_der2_zero(t.interp, input) ? zeros(N_IN, N_IN) :
+            ones(N_IN, N_IN)
+    end
+    return t.is_der2_zero ? zeros(N_IN, N_IN) : ones(N_IN, N_IN)
+end
+function local_hessian_ref(t::InterpolationTest, input::AbstractVector)
+    N_IN = length(input)
+    if t.interp isa SmoothedLinearInterpolation
+        Href = zeros(N_IN, N_IN)
+        for i in 1:N_IN
+            smoothed_linear_local_der2_zero(t.interp, input[i]) || (Href[i, i] = 1)
+        end
+        return Href
+    end
+    return t.is_der2_zero ? zeros(N_IN, N_IN) : I(N_IN)
+end
+
 function test_hessian(t::InterpolationTest{1}, input::Real)
     N = 1
     N_IN = length(input)
@@ -132,7 +158,7 @@ function test_hessian(t::InterpolationTest{1}, input::Real)
         end
         @testset "Local Hessian sparsity" begin
             H = hessian_sparsity(t.interp, input, TracerLocalSparsityDetector())
-            @test H ≈ Href
+            @test H ≈ local_hessian_ref(t, input)
         end
     end
 end
@@ -150,7 +176,7 @@ function test_hessian(t::InterpolationTest{N}, input::Real) where {N} #  N ≠ 1
             H = hessian_sparsity(
                 x -> sum(t.interp(x)), input, TracerLocalSparsityDetector()
             )
-            @test H ≈ Href
+            @test H ≈ local_hessian_ref(t, input)
         end
     end
 end
@@ -169,7 +195,7 @@ function test_hessian(t::InterpolationTest{1}, input::AbstractVector)
             H = hessian_sparsity(
                 x -> sum(t.interp(x)), input, TracerLocalSparsityDetector()
             )
-            @test H ≈ Href
+            @test H ≈ local_hessian_ref(t, input)
         end
     end
 end
@@ -187,7 +213,7 @@ function test_hessian(t::InterpolationTest{N}, input::AbstractVector) where {N} 
             H = hessian_sparsity(
                 x -> sum(t.interp(x)), input, TracerLocalSparsityDetector()
             )
-            @test H ≈ Href
+            @test H ≈ local_hessian_ref(t, input)
         end
     end
 end
