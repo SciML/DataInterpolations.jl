@@ -12,6 +12,7 @@ updates:
     directories:
       - "/"
       - "/docs"
+      - "/test/qa"
     schedule:
       interval: "daily"
     groups:

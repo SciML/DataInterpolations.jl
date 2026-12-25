@@ -392,17 +392,55 @@ function _integral(
         (α * (t2_rel^2 + t1_rel * t2_rel + t1_rel^2) / 3 + β * (t2_rel + t1_rel) / 2 + uᵢ)
 end
 
+# Normalized coordinates overflow Float16 and are inexact or overflow for integer and
+# rational times, so the QuadraticSpline integral computes them in a wider type and
+# converts the result back. Integer and rational times, and duals of them, are
+# subtracted exactly in a wider signed type before conversion.
+_exact_type(::Type{T}) where {T <: Integer} = widen(signed(T))
+_exact_type(::Type{Rational{T}}) where {T} = Rational{_exact_type(T)}
+function _exact_type(::Type{ForwardDiff.Dual{Tag, T, N}}) where {Tag, T, N}
+    return ForwardDiff.Dual{Tag, _exact_type(T), N}
+end
+_coordinate_type(::Type) = nothing
+_coordinate_type(::Type{T}) where {T <: AbstractFloat} = T
+_coordinate_type(::Type{Float16}) = Float32
+_coordinate_type(::Type{T}) where {T <: Rational} = _exact_type(T)
+_coordinate_type(::Type{Complex{T}}) where {T} = _coordinate_type(T)
+function _coordinate_type(::Type{ForwardDiff.Dual{Tag, T, N}}) where {Tag, T, N}
+    C = _coordinate_type(T)
+    return C === nothing ? nothing : ForwardDiff.Dual{Tag, C, N}
+end
+_maybe_convert(x, ::Nothing) = x
+_maybe_convert(x, ::Type{C}) where {C} = convert(C, x)
+_difference(a, b, C) = _maybe_convert(a, C) - _maybe_convert(b, C)
+const _ExactTime = Union{
+    Integer, Rational, ForwardDiff.Dual{<:Any, <:Union{Integer, Rational}},
+}
+function _difference(a::_ExactTime, b::_ExactTime, C)
+    W = _exact_type(promote_type(typeof(a), typeof(b)))
+    return _maybe_convert(convert(W, a) - convert(W, b), C)
+end
+
 function _integral(
         A::QuadraticSpline, idx::Number, t1::Number, t2::Number
     )
     α, β = get_parameters(A, idx)
     uᵢ = _u_view(A.u, idx)
+    T = promote_type(typeof(t1), typeof(t2), eltype(A.t), eltype(α), eltype(β), eltype(uᵢ))
+    C = _coordinate_type(T)
+    R = C === nothing ? nothing : T
     tᵢ = A.t[idx]
-    t1_rel = t1 - tᵢ
-    t2_rel = t2 - tᵢ
-    Δt = t2 - t1
-    return @. Δt *
-        (α * (t2_rel^2 + t1_rel * t2_rel + t1_rel^2) / 3 + β * (t2_rel + t1_rel) / 2 + uᵢ)
+    hᵢ = _difference(A.t[idx + 1], tᵢ, C)
+    t1_rel = _difference(t1, tᵢ, C) / hᵢ
+    t2_rel = _difference(t2, tᵢ, C) / hᵢ
+    Δt = _difference(t2, t1, C)
+    return @. _maybe_convert(
+        Δt * (
+            ((α * t2_rel) * t2_rel + (α * t1_rel) * t2_rel + (α * t1_rel) * t1_rel) / 3 +
+                β * (t2_rel + t1_rel) / 2 + uᵢ
+        ),
+        R
+    )
 end
 
 function _integral(
