@@ -1,18 +1,20 @@
 module DataInterpolationsChainRulesCoreExt
-if isdefined(Base, :get_extension)
-    using DataInterpolations: _interpolate, derivative, AbstractInterpolation,
-                              LinearInterpolation, QuadraticInterpolation,
-                              LagrangeInterpolation, AkimaInterpolation,
-                              BSplineInterpolation, BSplineApprox, get_idx, get_parameters,
-                              munge_data
-    using ChainRulesCore
-else
-    using ..DataInterpolations: _interpolate, derivative, AbstractInterpolation,
-                                LinearInterpolation, QuadraticInterpolation,
-                                LagrangeInterpolation, AkimaInterpolation,
-                                BSplineInterpolation, BSplineApprox, get_parameters,
-                                munge_data
-    using ..ChainRulesCore
+
+using DataInterpolations: _interpolate, derivative, AbstractInterpolation,
+    LinearInterpolation, QuadraticInterpolation,
+    LagrangeInterpolation, AkimaInterpolation,
+    BSplineInterpolation, BSplineApprox, get_idx,
+    munge_data
+using ChainRulesCore: ChainRulesCore, NoTangent, Tangent, ZeroTangent, unthunk
+
+# `A.iguesser.v === A.t`: the guesser holds an alias of the knot vector, so a
+# cotangent arriving through `iguesser.v` is a cotangent on `t` itself and
+# must be summed into the `t` slot, not dropped. The guesser's other fields
+# (`idx_prev`, `linear_lookup`) are discrete search state with no tangent.
+function _t_tangent(ΔA)
+    Δiguesser = unthunk(ΔA.iguesser)
+    Δv = Δiguesser isa Tangent ? unthunk(Δiguesser.v) : ZeroTangent()
+    return unthunk(ΔA.t) + Δv
 end
 
 function ChainRulesCore.rrule(::typeof(munge_data), u, t)
@@ -22,42 +24,59 @@ function ChainRulesCore.rrule(::typeof(munge_data), u, t)
     @assert (u == u_out && t == t_out)
 
     munge_data_pullback = Δ -> (NoTangent(), Δ[1], Δ[2])
-    (u_out, t_out), munge_data_pullback
+    return (u_out, t_out), munge_data_pullback
 end
 
 function ChainRulesCore.rrule(
-        ::Type{LinearInterpolation}, u, t, I, p, extrapolate, cache_parameters)
-    A = LinearInterpolation(u, t, I, p, extrapolate, cache_parameters)
+        ::Type{LinearInterpolation}, u, t, I, p, extrapolation_left,
+        extrapolation_right, cache_parameters, t_props
+    )
+    A = LinearInterpolation(
+        u, t, I, p, extrapolation_left, extrapolation_right, cache_parameters, t_props
+    )
     function LinearInterpolation_pullback(ΔA)
+        ΔA = unthunk(ΔA)
         df = NoTangent()
         du = ΔA.u
-        dt = NoTangent()
-        dI = NoTangent()
-        dp = NoTangent()
-        dextrapolate = NoTangent()
+        dt = _t_tangent(ΔA)
+        dI = ΔA.I
+        dp = ΔA.p
+        dextrapolation_left = NoTangent()
+        dextrapolation_right = NoTangent()
         dcache_parameters = NoTangent()
-        df, du, dt, dI, dp, dextrapolate, dcache_parameters
+        dt_props = ΔA.t_props
+        return df, du, dt, dI, dp, dextrapolation_left, dextrapolation_right,
+            dcache_parameters, dt_props
     end
 
-    A, LinearInterpolation_pullback
+    return A, LinearInterpolation_pullback
 end
 
 function ChainRulesCore.rrule(
-        ::Type{QuadraticInterpolation}, u, t, I, p, mode, extrapolate, cache_parameters)
-    A = QuadraticInterpolation(u, t, I, p, mode, extrapolate, cache_parameters)
-    function LinearInterpolation_pullback(ΔA)
+        ::Type{QuadraticInterpolation}, u, t, I, p, mode, extrapolation_left,
+        extrapolation_right, cache_parameters, t_props
+    )
+    A = QuadraticInterpolation(
+        u, t, I, p, mode, extrapolation_left, extrapolation_right, cache_parameters,
+        t_props
+    )
+    function QuadraticInterpolation_pullback(ΔA)
+        ΔA = unthunk(ΔA)
         df = NoTangent()
         du = ΔA.u
-        dt = NoTangent()
-        dI = NoTangent()
-        dp = NoTangent()
+        dt = _t_tangent(ΔA)
+        dI = ΔA.I
+        dp = ΔA.p
         dmode = NoTangent()
-        dextrapolate = NoTangent()
+        dextrapolation_left = NoTangent()
+        dextrapolation_right = NoTangent()
         dcache_parameters = NoTangent()
-        df, du, dt, dI, dp, dmode, dextrapolate, dcache_parameters
+        dt_props = ΔA.t_props
+        return df, du, dt, dI, dp, dmode, dextrapolation_left, dextrapolation_right,
+            dcache_parameters, dt_props
     end
 
-    A, LinearInterpolation_pullback
+    return A, QuadraticInterpolation_pullback
 end
 
 function u_tangent(A::LinearInterpolation, t, Δ)
@@ -74,12 +93,12 @@ function u_tangent(A::LinearInterpolation, t, Δ)
         @. out[idx] = Δ * (true - t_factor)
         @. out[idx + 1] = Δ * t_factor
     end
-    out
+    return out
 end
 
 function _quad_interp_indices(A::QuadraticInterpolation, t::Number, iguess)
     idx = get_idx(A, t, iguess; idx_shift = A.mode == :Backward ? -1 : 0, ub_shift = -2)
-    idx, idx + 1, idx + 2
+    return idx, idx + 1, idx + 2
 end
 
 function u_tangent(A::QuadraticInterpolation, t, Δ)
@@ -107,32 +126,36 @@ function u_tangent(A::QuadraticInterpolation, t, Δ)
         @. out[i₁] = -Δ * Δt_rel₀ * Δt_rel₂ / (Δt₀ * Δt₁)
         @. out[i₂] = Δ * Δt_rel₀ * Δt_rel₁ / (Δt₂ * Δt₁)
     end
-    out
+    return out
 end
 
 function u_tangent(A, t, Δ)
-    NoTangent()
+    return NoTangent()
 end
 
-function ChainRulesCore.rrule(::typeof(_interpolate),
+function ChainRulesCore.rrule(
+        ::typeof(_interpolate),
         A::Union{
             LinearInterpolation,
             QuadraticInterpolation,
             LagrangeInterpolation,
             AkimaInterpolation,
             BSplineInterpolation,
-            BSplineApprox
+            BSplineApprox,
         },
-        t::Number)
+        t::Number
+    )
     deriv = derivative(A, t)
     function interpolate_pullback(Δ)
-        (NoTangent(), Tangent{typeof(A)}(; u = u_tangent(A, t, Δ)), sum(deriv .* Δ))
+        return (NoTangent(), Tangent{typeof(A)}(; u = u_tangent(A, t, Δ)), sum(deriv .* Δ))
     end
     return _interpolate(A, t), interpolate_pullback
 end
 
-function ChainRulesCore.frule((_, _, Δt), ::typeof(_interpolate), A::AbstractInterpolation,
-        t::Number)
+function ChainRulesCore.frule(
+        (_, _, Δt), ::typeof(_interpolate), A::AbstractInterpolation,
+        t::Number
+    )
     return _interpolate(A, t), derivative(A, t) * Δt
 end
 

@@ -18,7 +18,10 @@ A = LinearInterpolation(u, t)
 
 # Simple Expression
 ex = cos(τ) * A(τ)
-@test substitute(ex, Dict(τ => 0.5)) == cos(0.5) * A(0.5) # true
+
+# Build a function from the symbolic expression and evaluate it
+f_ex = build_function(ex, τ, expression = Val{false})
+@test f_ex(0.5) ≈ cos(0.5) * A(0.5) # true
 ```
 
 ### Symbolic Derivatives
@@ -31,13 +34,29 @@ ex1 = A(τ)
 # Derivative of interpolation
 ex2 = expand_derivatives(D(ex1))
 
-@test substitute(ex2, Dict(τ => 0.5)) == DataInterpolations.derivative(A, 0.5) # true
+# Build a function from the derivative expression and evaluate it
+f_deriv = build_function(ex2, τ, expression = Val{false})
+@test f_deriv(0.5) ≈ DataInterpolations.derivative(A, 0.5) # true
 
 # Higher Order Derivatives
 ex3 = expand_derivatives(D(D(A(τ))))
 
-@test substitute(ex3, Dict(τ => 0.5)) == DataInterpolations.derivative(A, 0.5, 2) # true
+f_deriv2 = build_function(ex3, τ, expression = Val{false})
+@test f_deriv2(0.5) ≈ DataInterpolations.derivative(A, 0.5, 2) # true
 ```
+
+### Symbolic construction
+
+The examples above evaluate a concretely-built interpolation at a symbolic *time* argument. `u` itself can also be symbolic, e.g. from `@variables u[1:n]`:
+
+```@example symbolics
+@variables u[1:5]
+t2 = 0.0:1.0:4.0
+B = LinearInterpolation(u, t2)
+B(2.5) # a Num expression in u[1], ..., u[5]
+```
+
+Every interpolation method supports this except `SmoothArcLengthInterpolation`, whose constructor does computational geometry (circle/line segment fitting, intersection detection) that depends on the concrete shape of the data and can't be resolved symbolically.
 
 ## Using with ModelingToolkit.jl
 
