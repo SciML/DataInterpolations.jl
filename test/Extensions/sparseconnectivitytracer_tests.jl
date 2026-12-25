@@ -10,9 +10,7 @@ using Test
 myprimal(x) = x
 myprimal(d::Dual) = primal(d)
 
-#===========#
-# Test data #
-#===========#
+# Test data
 
 t = [0.0, 1.0, 2.5, 4.0, 6.0];
 t_scalar = 2.0
@@ -24,9 +22,7 @@ u = sin.(t) # vector
 du = cos.(t)
 ddu = -sin.(t)
 
-#==================#
 # Test definitions #
-#==================#
 
 struct InterpolationTest{N, I <: AbstractInterpolation} # N = output dim. of interpolation
     interp::I
@@ -34,7 +30,8 @@ struct InterpolationTest{N, I <: AbstractInterpolation} # N = output dim. of int
     is_der2_zero::Bool
 end
 function InterpolationTest(
-        interp::I; is_der1_zero = false, is_der2_zero = false
+        interp::I; is_der1_zero = false,
+        is_der2_zero = false
     ) where {T, I <: AbstractInterpolation{T}}
     sz = output_size(interp)
     N = isempty(sz) ? 1 : only(sz)
@@ -42,10 +39,7 @@ function InterpolationTest(
 end
 testname(t::InterpolationTest{N}) where {N} = "$N-dim $(typeof(t.interp))"
 
-#================#
-# Jacobian Tests #
-#================#
-
+# Jacobian Tests
 function test_jacobian(t::InterpolationTest)
     return @testset "Jacobian" begin
         for input in test_inputs
@@ -116,9 +110,7 @@ function test_jacobian(t::InterpolationTest{N}, input::AbstractVector) where {N}
     end
 end
 
-#===============#
-# Hessian Tests #
-#===============#
+# Hessian Tests
 
 function test_hessian(t::InterpolationTest)
     return @testset "Hessian" begin
@@ -127,6 +119,32 @@ function test_hessian(t::InterpolationTest)
         end
     end
 end
+function smoothed_linear_local_der2_zero(A::SmoothedLinearInterpolation, t::Real)
+    (t <= first(A.t) || t >= last(A.t)) && return true
+    idx = clamp(searchsortedlast(A.t, t), 1, length(A.t) - 1)
+    return A.p.t_tilde[2 * idx] <= t <= A.p.t_tilde[2 * idx + 1]
+end
+
+function local_hessian_ref(t::InterpolationTest, input::Real)
+    N_IN = length(input)
+    if t.interp isa SmoothedLinearInterpolation
+        return smoothed_linear_local_der2_zero(t.interp, input) ? zeros(N_IN, N_IN) :
+            ones(N_IN, N_IN)
+    end
+    return t.is_der2_zero ? zeros(N_IN, N_IN) : ones(N_IN, N_IN)
+end
+function local_hessian_ref(t::InterpolationTest, input::AbstractVector)
+    N_IN = length(input)
+    if t.interp isa SmoothedLinearInterpolation
+        Href = zeros(N_IN, N_IN)
+        for i in 1:N_IN
+            smoothed_linear_local_der2_zero(t.interp, input[i]) || (Href[i, i] = 1)
+        end
+        return Href
+    end
+    return t.is_der2_zero ? zeros(N_IN, N_IN) : I(N_IN)
+end
+
 function test_hessian(t::InterpolationTest{1}, input::Real)
     N = 1
     N_IN = length(input)
@@ -140,7 +158,7 @@ function test_hessian(t::InterpolationTest{1}, input::Real)
         end
         @testset "Local Hessian sparsity" begin
             H = hessian_sparsity(t.interp, input, TracerLocalSparsityDetector())
-            @test H ≈ Href
+            @test H ≈ local_hessian_ref(t, input)
         end
     end
 end
@@ -158,7 +176,7 @@ function test_hessian(t::InterpolationTest{N}, input::Real) where {N} #  N ≠ 1
             H = hessian_sparsity(
                 x -> sum(t.interp(x)), input, TracerLocalSparsityDetector()
             )
-            @test H ≈ Href
+            @test H ≈ local_hessian_ref(t, input)
         end
     end
 end
@@ -177,7 +195,7 @@ function test_hessian(t::InterpolationTest{1}, input::AbstractVector)
             H = hessian_sparsity(
                 x -> sum(t.interp(x)), input, TracerLocalSparsityDetector()
             )
-            @test H ≈ Href
+            @test H ≈ local_hessian_ref(t, input)
         end
     end
 end
@@ -195,7 +213,7 @@ function test_hessian(t::InterpolationTest{N}, input::AbstractVector) where {N} 
             H = hessian_sparsity(
                 x -> sum(t.interp(x)), input, TracerLocalSparsityDetector()
             )
-            @test H ≈ Href
+            @test H ≈ local_hessian_ref(t, input)
         end
     end
 end
@@ -226,9 +244,7 @@ function test_output(t::InterpolationTest)
     end
 end
 
-#===========#
-# Run tests #
-#===========#
+# Run tests
 
 @testset "1D Interpolations" begin
     @testset "$(testname(t))" for t in (
@@ -246,6 +262,7 @@ end
             InterpolationTest(PCHIPInterpolation(u, t)),
             InterpolationTest(CubicHermiteSpline(du, u, t)),
             InterpolationTest(QuinticHermiteSpline(ddu, du, u, t)),
+            InterpolationTest(SmoothedLinearInterpolation(u, t)),
         )
         test_jacobian(t)
         test_hessian(t)

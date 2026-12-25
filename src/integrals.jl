@@ -10,8 +10,8 @@ Parts of the integration interval outside the range of `A.t` are integrated over
 extrapolation, as determined by the `extrapolation_left` and `extrapolation_right`
 settings of `A`.
 
-Interpolation types with no analytical antiderivative — `LagrangeInterpolation` and
-`Curvefit` — throw an `IntegralNotFoundError`; use a numerical integrator such as
+Interpolation types with no analytical antiderivative — `LagrangeInterpolation`,
+`SmoothedLinearInterpolation`, and `Curvefit` — throw an `IntegralNotFoundError`; use a numerical integrator such as
 [Integrals.jl](https://docs.sciml.ai/Integrals/stable/) for those.
 
 # Arguments
@@ -734,4 +734,8 @@ function _integral(A::SmoothArcLengthInterpolation, idx::Number, t1::Number, t2:
     circle_contribution = @. c * (τ_b - τ_a) + Rⱼ * (Sb - Sa) * v₁ - Rⱼ * (Cb - Ca) * v₂
 
     return line_contribution .+ circle_contribution
+end
+
+function _integral(A::SmoothedLinearInterpolation, idx::Number, t1::Number, t2::Number)
+    throw(IntegralNotFoundError())
 end

@@ -127,6 +127,25 @@ end
     )
 end
 
+@testset "Smoothed Linear Interpolation" begin
+    u = [3.8, 6.7, 1.8, 2.3]
+    t = [1.05, 2.6, 6.7, 8.9]
+
+    A = SmoothedLinearInterpolation(u, t)
+    @test get_transition_ts(A) ≈ [
+        1.05, 1.24375, 2.40625, 2.6, 3.1125, 6.1875, 6.7, 6.975, 8.625, 8.9,
+    ]
+    Ahalf = SmoothedLinearInterpolation(u, t; λ = 0.5)
+    @test 7.25 in get_transition_ts(Ahalf)
+
+    for λ in [0.25, 0.5, 1.0]
+        test_derivatives(
+            SmoothedLinearInterpolation, args = [u, t], kwargs = [:λ => λ],
+            name = "Smoothed Linear Interpolation (λ = $λ)"
+        )
+    end
+end
+
 @testset "Quadratic Interpolation" begin
     u = [1.0, 4.0, 9.0, 16.0]
     t = [1.0, 2.0, 3.0, 4.0]

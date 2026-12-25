@@ -193,6 +193,7 @@ end
 min_number_of_points(::Type{<:AbstractInterpolation}) = 1
 
 min_number_of_points(::Type{LinearInterpolation}) = 2
+min_number_of_points(::Type{SmoothedLinearInterpolation}) = 2
 min_number_of_points(::Type{QuadraticInterpolation}) = 3
 min_number_of_points(::Type{AkimaInterpolation}) = 2
 min_number_of_points(::Type{SmoothedConstantInterpolation}) = 2
@@ -796,6 +797,10 @@ function get_transition_ts(A::SmoothedConstantInterpolation)
     return out
 end
 
+function get_transition_ts(A::SmoothedLinearInterpolation)
+    return unique!(sort!(vcat(A.t, A.p.t_tilde)))
+end
+
 get_transition_ts(A::AbstractInterpolation) = A.t
 
 # Data points sit in the last dimension of `u`, unless `u` holds one value per
@@ -813,3 +818,62 @@ _first(u::AbstractArray) = _u_view(u, firstindex(u, ndims(u)))
 
 _last(u::AbstractVector) = last(u)
 _last(u::AbstractArray) = _u_view(u, lastindex(u, ndims(u)))
+
+# Compute the spline parametrization value s ∈ [0,1]
+function S(A::SmoothedLinearInterpolation, t, idx)
+    (; Δt, ΔΔt, t_tilde, λ) = A.p
+    Δtᵢ = Δt[idx]
+    ΔΔtᵢ = ΔΔt[idx]
+    tdiff = t - t_tilde[2 * idx - 1]
+    @assert tdiff >= 0
+
+    s = (2 * tdiff / λ) / (Δtᵢ + sqrt(Δtᵢ^2 + 2 * ΔΔtᵢ * tdiff / λ))
+    ε = 1.0e-5
+    @assert -ε <= s <= 1 + ε "s should be in [0,1], got $s."
+    return s
+end
+
+# Compute the value of a spline section of SmoothedLinearInterpolation
+# as a function of t
+function U(A::SmoothedLinearInterpolation, t, idx)
+    s = S(A, t, idx)
+    return U_s(A, s, idx)
+end
+
+# Compute the value of a spline section of SmoothedLinearInterpolation
+# as a function of the spline parametrization value s
+function U_s(A::SmoothedLinearInterpolation, s, idx)
+    (; Δu, ΔΔu, u_tilde, λ) = A.p
+    Δuᵢ = Δu[idx]
+    ΔΔuᵢ = ΔΔu[idx]
+    return λ / 2 * ΔΔuᵢ * s^2 + λ * Δuᵢ * s + u_tilde[2 * idx - 1]
+end
+
+# Compute the derivative of a spline section of SmoothedLinearInterpolation
+# as a function of t
+function U_deriv(A::SmoothedLinearInterpolation, t, idx)
+    s = S(A, t, idx)
+    s_deriv = S_deriv(A, t, idx)
+    return U_s_deriv(A, s, idx) * s_deriv
+end
+
+# Compute the derivative of the spline parametrization value s
+# with respect to t
+function S_deriv(A::SmoothedLinearInterpolation, t, idx)
+    (; Δt, ΔΔt, t_tilde, λ) = A.p
+    Δtᵢ = Δt[idx]
+    ΔΔtᵢ = ΔΔt[idx]
+    tdiff = t - t_tilde[2 * idx - 1]
+    @assert tdiff >= 0
+
+    return 1 / (λ * sqrt(Δtᵢ^2 + 2 * ΔΔtᵢ * tdiff / λ))
+end
+
+# Compute the derivative of a spline section of SmoothedLinearInterpolation
+# as a function of the spline parametrization value s
+function U_s_deriv(A::AbstractInterpolation, s, idx)
+    (; Δu, ΔΔu, λ) = A.p
+    Δuᵢ = Δu[idx]
+    ΔΔuᵢ = ΔΔu[idx]
+    return λ * ΔΔuᵢ * s + λ * Δuᵢ
+end
