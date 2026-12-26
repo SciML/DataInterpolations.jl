@@ -1012,7 +1012,7 @@ Base.@constprop :aggressive function QuadraticSpline(
     k, A = quadratic_spline_params(t, sc)
     # `reshape`, not plain `u`: `\` on a raw Symbolics.Arr silently returns an unevaluated
     # symbolic term instead of actually solving.
-    c = vec(A \ reshape(u, :, 1))
+    c = vec(factorize(A) \ reshape(u, :, 1))
 
     p = QuadraticSplineParameterCache(u, t, k, c, cache_parameters)
     A = QuadraticSpline(
@@ -1050,7 +1050,7 @@ Base.@constprop :aggressive function QuadraticSpline(
 
     # Assuming u contains arrays of equal shape
     for j in eachindex(eltype_c_prototype)
-        c_dim = A \ [u_[j] for u_ in u]
+        c_dim = factorize(A) \ [u_[j] for u_ in u]
         for (i, c_dim_) in enumerate(c_dim)
             c[i][j] = c_dim_
         end
@@ -1088,7 +1088,7 @@ Base.@constprop :aggressive function QuadraticSpline(
     k, A = quadratic_spline_params(t, sc)
 
     u_reshaped = reshape(u, prod(size(u)[1:(end - 1)]), :)
-    c = (A \ u_reshaped')'
+    c = (factorize(A) \ u_reshaped')'
     c = reshape(collect(c), size(u)...)
 
     p = QuadraticSplineParameterCache(u, t, k, c, cache_parameters)
@@ -1211,7 +1211,7 @@ Base.@constprop :aggressive function CubicSpline(
             6(u[i + 1] - u[i]) / h[i + 1] - 6(u[i] - u[i - 1]) / h[i],
         1:(n + 1)
     )
-    z = tA \ d
+    z = factorize(tA) \ d
     p = CubicSplineParameterCache(u, h, z, cache_parameters)
     A = CubicSpline(
         u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
@@ -1261,7 +1261,7 @@ Base.@constprop :aggressive function CubicSpline(
         6 * ((u[ax..., 2:n] - u[ax..., 1:(n - 1)]) ./ h_[ax_h..., 2:n])
     d = cat(typed_zero, d, typed_zero; dims = ndims(d))
     d_reshaped = reshape(d, prod(size(d)[1:(end - 1)]), :)
-    z = (tA \ d_reshaped')'
+    z = (factorize(tA) \ d_reshaped')'
     z = reshape(z, size(u)...)
     p = CubicSplineParameterCache(u, h, z, cache_parameters)
     A = CubicSpline(
@@ -1302,7 +1302,7 @@ Base.@constprop :aggressive function CubicSpline(
         1:(n + 1)
     )
     d = transpose(reshape(reduce(hcat, d_), :, n + 1))
-    z_ = reshape(transpose(tA \ d), size(u[1])..., :)
+    z_ = reshape(transpose(factorize(tA) \ d), size(u[1])..., :)
     z = [convert(eltype(u), z_s) for z_s in eachslice(z_, dims = ndims(z_))]
 
     p = CubicSplineParameterCache(u, h, z, cache_parameters)
