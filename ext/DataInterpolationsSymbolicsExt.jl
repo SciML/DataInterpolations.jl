@@ -16,7 +16,7 @@ function SymbolicUtils.promote_symtype(
     @assert Ti <: AbstractInterpolation
     @assert Tt <: Real
     @assert To <: Integer
-    Real
+    return Real
 end
 function SymbolicUtils.promote_shape(
         ::typeof(derivative),
