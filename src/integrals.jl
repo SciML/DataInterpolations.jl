@@ -131,7 +131,9 @@ function _extrapolate_integral_left(A, t)
     return if extrapolation_left == ExtrapolationType.None
         throw(LeftExtrapolationError())
     elseif extrapolation_left == ExtrapolationType.Constant
-        _first(A.u) * (first(A.t) - t)
+        u₁ = _first(A.u)
+        Δt = first(A.t) - t
+        @. u₁ * Δt
     elseif extrapolation_left == ExtrapolationType.Linear
         slope = derivative(A, first(A.t))
         Δt = first(A.t) - t
@@ -173,7 +175,9 @@ function _extrapolate_integral_right(A, t)
     return if extrapolation_right == ExtrapolationType.None
         throw(RightExtrapolationError())
     elseif extrapolation_right == ExtrapolationType.Constant
-        _last(A.u) * (t - last(A.t))
+        uₙ = _last(A.u)
+        Δt = t - last(A.t)
+        @. uₙ * Δt
     elseif extrapolation_right == ExtrapolationType.Linear
         slope = derivative(A, last(A.t))
         Δt = t - last(A.t)
@@ -222,7 +226,9 @@ function _extrapolate_integral_left(A::ConstantInterpolation, t)
             ExtrapolationType.Constant, ExtrapolationType.Linear,
             ExtrapolationType.Extension,
         )
-        _first(A.u) * (first(A.t) - t)
+        u₁ = _first(A.u)
+        Δt = first(A.t) - t
+        @. u₁ * Δt
     else
         _extrapolate_integral_other_left(A, t, extrapolation_left)
     end
@@ -236,7 +242,9 @@ function _extrapolate_integral_right(A::ConstantInterpolation, t)
             ExtrapolationType.Constant, ExtrapolationType.Linear,
             ExtrapolationType.Extension,
         )
-        _last(A.u) * (t - last(A.t))
+        uₙ = _last(A.u)
+        Δt = t - last(A.t)
+        @. uₙ * Δt
     else
         _extrapolate_integral_other_right(A, t, extrapolation_right)
     end
@@ -337,7 +345,7 @@ function _integral(
     )
     # :left/:right means that the value to the left/right is used for interpolation
     uᵢ = _u_view(A.u, A.dir === :left ? idx : idx + 1)
-    return uᵢ * (t2 - t1)
+    return @. uᵢ * (t2 - t1)
 end
 
 function _integral(

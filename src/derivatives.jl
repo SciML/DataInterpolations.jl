@@ -63,6 +63,14 @@ function _linear_extrapolation_derivative(A, t, idx, order)
     return (order == 1) ? _derivative(A, t, idx) : _zero_derivative(A)
 end
 
+# `_first` of a `StaticArray` of numbers is a view on some Julia versions and an immutable
+# copy on others, so build the mutable zero the view gives rather than `zero(u₁)`.
+_slice_zero(::AbstractArray, u₁) = zero(u₁)
+function _slice_zero(::StaticArray{<:Tuple, <:Number}, u₁)
+    z₀ = zero(eltype(u₁))
+    return fill!(similar(u₁, typeof(z₀)), z₀)
+end
+
 # `ConstantInterpolation` extrapolates `Linear` with the boundary value, so the slope is
 # zero, not the `NaN` derivative at the boundary knot. With plain number knots the zero has
 # the type and shape of that derivative: `zero(u₁)` for packed samples, and a zero of the
@@ -76,7 +84,7 @@ function _linear_extrapolation_derivative(A::ConstantInterpolation, t, idx, orde
     z = if !(t₁ isa Real)
         map(x -> zero(x / t₁), u₁)
     elseif u₁ isa AbstractArray && !dense
-        zero(u₁)
+        _slice_zero(A.u, u₁)
     elseif (T = eltype(dense ? u₁ : A.u)) <: Union{Integer, AbstractFloat}
         z₀ = zero(T)
         map(_ -> z₀, u₁)
