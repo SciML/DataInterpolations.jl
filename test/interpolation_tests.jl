@@ -7,6 +7,7 @@ using Unitful
 using LinearAlgebra
 using Symbolics
 using StaticArrays: SVector, @SVector
+using OffsetArrays: OffsetArray
 
 function test_interpolation_type(T)
     @test T <: DataInterpolations.AbstractInterpolation
@@ -108,7 +109,7 @@ end
     u_ = x' .* y
     u = [u_[:, i:(i + 1)] for i in 1:2:10]
     t = 1.0collect(2:2:10)
-    @test_broken @inferred(
+    @test @inferred(
         LinearInterpolation(
             u, t; extrapolation = ExtrapolationType.Extension
         )
@@ -613,7 +614,7 @@ end
 
     # Vector{Matrix} interpolation test
     u = [repeat(u[i], 1, 3) for i in 1:4]
-    @test_broken @inferred(
+    @test @inferred(
         QuadraticInterpolation(
             u, t; extrapolation = ExtrapolationType.Extension
         )
@@ -767,6 +768,13 @@ end
     A = @inferred(AkimaInterpolation(u, t))
     @test_throws DataInterpolations.LeftExtrapolationError A(-1.0)
     @test_throws DataInterpolations.RightExtrapolationError A(11.0)
+
+    # Two points: the straight line through them
+    for modified in (false, true)
+        A2 = AkimaInterpolation([1.0, 3.0], [0.0, 2.0]; modified)
+        @test A2.b == [1.0, 1.0]
+        @test A2.(0.0:0.25:2.0) ≈ 1.0 .+ (0.0:0.25:2.0)
+    end
 
     # Modified Akima (makima) — same struct, different b computation
     @testset "Modified Akima (makima)" begin
@@ -941,6 +949,353 @@ end
         # DimensionMismatch
         A_dim = AkimaInterpolation(u, t)
         @test_throws DimensionMismatch A_dim(zeros(3), [1.0, 2.0])
+    end
+
+    # Interpolated values stay continuous where a slope weight crosses the cutoff.
+    @testset "Akima small-weight cutoff continuity (#614)" begin
+        t = collect(1.0:7.0)
+        knots(e) = [
+            0.02
+            0.02 .+ cumsum(
+                [
+                    0.001, 0.001 + e, 0.01, 0.01 + 2e, 0.02, 0.022,
+                ]
+            )
+        ]
+        lo = 6.333336741333462e-12
+        hi = 6.333336741333463e-12
+        ulo = knots(lo)
+        uhi = knots(hi)
+        δ = maximum(abs, uhi .- ulo)
+
+        v_lo = AkimaInterpolation(ulo, t)(2.5)
+        v_hi = AkimaInterpolation(uhi, t)(2.5)
+
+        # Bound from the Hermite form at the interval midpoint (unit spacing):
+        #   A = (u_i + u_{i+1})/2 + (b_i - b_{i+1})/8
+        # ⇒ |ΔA| ≤ δ + (|Δb_i| + |Δb_{i+1}|)/8.
+        # Each knot slope is b = (1 - λ)·b_d + λ·b_w with λ = clamp(2w₁₂/tol - 1, 0, 1),
+        # fallback b_d (a mean of two slopes) and b_w = m₂ + α(m₁ - m₂), α = w₁/w₁₂, so
+        #   |Δb| ≤ max(|Δb_d|, |Δb_w|) + |Δλ|·|b_w - b_d|,
+        #   |Δb_w| ≤ |Δm₂| + |Δ(m₁ - m₂)| + |Δα|·|m₁ - m₂|,
+        #   |Δα| ≤ (|Δw₁| + |Δw₁₂|) / w_min,
+        #   |Δλ| ≤ 2(|Δw₁₂| + r·|Δtol|) / tol_min, r = max w₁₂/tol,
+        # and |b_w - b_d| is at most the spread of the four slopes in the stencil.
+        # Each classic Akima weight is an absolute slope difference, so
+        # |Δw| ≤ |Δm_a| + |Δm_b|. Interior divided differences change by ≤ 2δ;
+        # one-step end extrapolation m₂ = 2m₃ - m₄ gives |Δm| ≤ 6δ. The midpoint
+        # value at 2.5 only depends on knot slopes at i = 2, 3, whose stencils
+        # stay within that amplification. tol = 1e-9·wmax also sees the two-step
+        # end slopes (|Δm| ≤ 10δ), so |Δtol| ≤ 1e-9·40δ. w_min, tol_min, r and the
+        # slope spreads are read from the two input vectors (not fitted to the
+        # output jump).
+        function padded_slopes(u, t_)
+            n = length(u)
+            m = Vector{eltype(u)}(undef, n + 3)
+            for i in 1:(n - 1)
+                m[i + 2] = (u[i + 1] - u[i]) / (t_[i + 1] - t_[i])
+            end
+            m[2] = 2 * m[3] - m[4]
+            m[1] = 2 * m[2] - m[3]
+            m[n + 2] = 2 * m[n + 1] - m[n]
+            m[n + 3] = 2 * m[n + 2] - m[n + 1]
+            return m
+        end
+        weight(m, i) = abs(m[i + 3] - m[i + 2]) + abs(m[i + 1] - m[i])
+        w_min = tol_min = Inf
+        r = diam = spread = 0.0
+        for m in (padded_slopes(ulo, t), padded_slopes(uhi, t))
+            tol = 1.0e-9 * maximum(i -> weight(m, i), eachindex(t))
+            tol_min = min(tol_min, tol)
+            for i in (2, 3)
+                w12 = weight(m, i)
+                @test 2 * w12 > tol
+                w_min = min(w_min, w12)
+                r = max(r, w12 / tol)
+                diam = max(diam, abs(m[i + 1] - m[i + 2]))
+                spread = max(spread, maximum(m[i:(i + 3)]) - minimum(m[i:(i + 3)]))
+            end
+        end
+        Δm = 6δ
+        Δw = 2 * Δm
+        Δα = (Δw + 2 * Δw) / w_min
+        Δλ = 2 * (2 * Δw + r * 1.0e-9 * 40δ) / tol_min
+        Δb = Δm + 2 * Δm + Δα * diam + Δλ * spread
+        bound = δ + Δb / 4
+
+        @test abs(v_hi - v_lo) ≤ bound
+    end
+
+    # Zero-weight Duals must follow the fallback slope, not a 0/0 weighted path.
+    @testset "Akima zero-weight ForwardDiff gradient (#614)" begin
+        u = [1.0, 1.0, 1.0, 1.0, 2.0, 3.0]
+        t = collect(1.0:6.0)
+        f(x) = AkimaInterpolation(x, t)(2.5)
+        g = ForwardDiff.gradient(f, u)
+        # Master (tol-cutoff) ForwardDiff values for this input; independently
+        # checked by central differences of the textbook formula with branches
+        # frozen at the base point's weights (coordinate FD of the nonsmooth map
+        # does not match).
+        g_ref = [-0.125, 0.8125, 0.25, 0.0625, 0.0, 0.0]
+        @test g ≈ g_ref
+
+        function padded_m(x, t_)
+            n = length(x)
+            m = zeros(n + 3)
+            for i in 1:(n - 1)
+                m[i + 2] = (x[i + 1] - x[i]) / (t_[i + 1] - t_[i])
+            end
+            m[2] = 2 * m[3] - m[4]
+            m[1] = 2 * m[2] - m[3]
+            m[n + 2] = 2 * m[n + 1] - m[n]
+            m[n + 3] = 2 * m[n + 2] - m[n + 1]
+            return m
+        end
+        m0 = padded_m(u, t)
+        function mid_frozen(x)
+            n = length(x)
+            m = Vector{eltype(x)}(undef, n + 3)
+            for i in 1:(n - 1)
+                m[i + 2] = (x[i + 1] - x[i]) / (t[i + 1] - t[i])
+            end
+            m[2] = 2 * m[3] - m[4]
+            m[1] = 2 * m[2] - m[3]
+            m[n + 2] = 2 * m[n + 1] - m[n]
+            m[n + 3] = 2 * m[n + 2] - m[n + 1]
+            b = similar(x)
+            for i in 1:n
+                w1 = abs(m[i + 3] - m[i + 2])
+                w2 = abs(m[i + 1] - m[i])
+                use_w = (abs(m0[i + 3] - m0[i + 2]) + abs(m0[i + 1] - m0[i])) > 0
+                b[i] = use_w ? (w1 * m[i + 1] + w2 * m[i + 2]) / (w1 + w2) :
+                    (m[i + 3] + m[i]) / 2
+            end
+            return 0.5 * (x[2] + x[3]) + 0.125 * (b[2] - b[3])
+        end
+        h = 1.0e-6
+        g_fd = map(1:6) do j
+            xp = copy(u)
+            xm = copy(u)
+            xp[j] += h
+            xm[j] -= h
+            return (mid_frozen(xp) - mid_frozen(xm)) / (2h)
+        end
+        @test g_fd ≈ g_ref rtol = 1.0e-5
+
+        # Nested Duals (Hessian) take the same fallback at the flat knots. Reference
+        # from SciML/DataInterpolations.jl@master and from an independent
+        # reimplementation of master's tol-cutoff formula.
+        H = ForwardDiff.hessian(f, u)
+        H_ref = [
+            0.0 -0.125 0.25 -0.125 0.0 0.0
+            -0.125 0.5 -0.625 0.25 0.0 0.0
+            0.25 -0.625 0.5 -0.125 0.0 0.0
+            -0.125 0.25 -0.125 0.0 0.0 0.0
+            0.0 0.0 0.0 0.0 0.0 0.0
+            0.0 0.0 0.0 0.0 0.0 0.0
+        ]
+        @test all(isfinite, H)
+        @test H ≈ H_ref
+    end
+
+    # Weights at rounding level must give the fallback slope, not pick a side of a corner.
+    @testset "Akima rounding-level weights (#614)" begin
+        # Ramp then plateau: at the corner m₁ = m₂ = 1 and m₃ = m₄ = 0, so b₄ is
+        # the fallback (1 + 0)/2 and A(4.5) = 3 + (b₄ - b₅)/8 with b₅ = 0.
+        t = collect(1.0:7.0)
+        u0 = [0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0]
+        for j in 0:7
+            u = copy(u0)
+            j > 0 && (u[j] = nextfloat(u[j]))
+            A = AkimaInterpolation(u, t)
+            @test A.b[4] ≈ 0.5
+            @test A(4.5) ≈ 3 + 0.5 / 8
+            g = ForwardDiff.gradient(x -> AkimaInterpolation(x, t)(4.5), u)
+            @test maximum(abs, g) ≤ 1
+        end
+
+        # Decimal grids: the slopes either side of the corner are exact, the
+        # divided differences only up to rounding.
+        tt = collect(0.0:0.1:1.0)
+        u = 0.7 .* abs.(tt .- 0.5)
+        A = AkimaInterpolation(u, tt)
+        @test A.b[6] ≈ 0 atol = 1.0e-12
+        @test A(0.45) ≈ A(0.55)
+        g = ForwardDiff.gradient(x -> AkimaInterpolation(x, tt)(0.55), u)
+        @test maximum(abs, g) ≤ 1
+        u = 0.3 .* min.(tt, 0.5)
+        @test AkimaInterpolation(u, tt).b[6] ≈ 0.15
+        g = ForwardDiff.gradient(x -> AkimaInterpolation(x, tt)(0.55), u)
+        @test maximum(abs, g) ≤ 1
+    end
+
+    @testset "Akima slopes under extreme scaling" begin
+        t = collect(1.0:7.0)
+        u = [0.0, 1.0, 4.0, 9.0, 16.0, 20.0, 21.0]
+        for modified in (false, true)
+            b = AkimaInterpolation(u, t; modified).b
+            for s in (1.0e300, 1.0e-300)
+                @test AkimaInterpolation(s .* u, t; modified).b ./ s ≈ b
+            end
+        end
+    end
+
+    @testset "Akima tolerance" begin
+        # Retain the smallest weight for other floating precisions as well.
+        for T in (Float32, Float64, BigFloat)
+            g, e = floatmin(T), eps(T(0))
+            A = AkimaInterpolation(T[-2g, -g, 0, g, 2g - e, 3g - 2e], T.(0:5))
+            @test DataInterpolations.derivative(A, T(2)) == g
+        end
+        g, e = floatmin(Float16), eps(Float16(0))
+        probes = (
+            (Float16[-2, -1, 0, g, 2g - e, 3g - 2e], Float16.(0:5), 1.75),
+            (
+                Float16[-2, -1, 0, 1, 2 - 2^-10, 3 - 2^-9],
+                Float16[-2, -1, 0, 16384, 32768, 49152], -0.25,
+            ),
+        )
+        for (samples, knots, query) in probes, cached in (false, true),
+                layout in (identity, u -> reshape(u, 1, :), u -> [[v] for v in u]),
+                options in ((;), (; tol = 1.0e-9))
+            A = AkimaInterpolation(layout(samples), knots; cache_parameters = cached, options...)
+            @test all(==(1), DataInterpolations.derivative(A, knots[3]))
+            @test all(==(-0.25), A(query))
+        end
+        for cached in (false, true), modified in (false, true),
+                layout in (identity, u -> reshape(u, 1, :), u -> [[v] for v in u])
+            A = AkimaInterpolation(
+                layout(Float16[0, 100]), Float16[0, 2^-10];
+                modified, cache_parameters = cached
+            )
+            @test all(==(50), A(2.0^-11))
+            @test all(==(102400), DataInterpolations.derivative(A, 2.0^-11))
+            @test all(==(50 * 2.0^-10), DataInterpolations.integral(A, 0.0, 2.0^-10))
+            for K in (Float32, Float64)
+                D = AkimaInterpolation(
+                    layout(Float16[0, 100]), K[0, 2^-10];
+                    modified, cache_parameters = cached
+                )
+                @test eltype(first(D.b)) == K
+                @test eltype(D(K(2^-11))) == K
+                @test all(==(50), D(K(2^-11)))
+                @test all(==(102400), DataInterpolations.derivative(D, K(2^-11)))
+            end
+            # A nonzero slope that would round to zero also needs wider storage.
+            B = AkimaInterpolation(
+                layout(Float16[0, eps(Float16(0))]), Float16[0, 2];
+                modified, cache_parameters = cached
+            )
+            @test all(==(Float64(eps(Float16(0))) / 2), DataInterpolations.derivative(B, 1.0))
+            C = AkimaInterpolation(layout(Float16[0, 2]), Float16[0, 1]; modified)
+            @test eltype(first(C.b)) == Float16
+        end
+        # Individual weights fit Float16, but their sum exceeds floatmax(Float16).
+        s = Float16[0, 0, -16000, 18000, -15000, 18500, 0, 0]
+        samples = Float16.(cumsum([0; s]))
+        knots = Float16.(0:8)
+        for cached in (false, true),
+                layout in (identity, u -> permutedims(hcat(u, u)), u -> [[v, v] for v in u]),
+                options in ((; tol = 0.5), (;))
+            u = layout(samples)
+            A = AkimaInterpolation(u, knots; cache_parameters = cached, options...)
+            reference = AkimaInterpolation(layout(Float64.(samples)), Float64.(knots); options...)
+            @test A.b ≈ reference.b rtol = sqrt(eps(Float16))
+        end
+        for cached in (false, true),
+                u in (
+                    Float16[-52, -36, 0, 36, 52],
+                    Float16[-52 -36 0 36 52; -52 -36 0 36 52],
+                    [Float16[v, v] for v in (-52, -36, 0, 36, 52)],
+                )
+            t = Float16.(0:4) ./ Float16(1024)
+            A = AkimaInterpolation(u, t; tol = 0.5, cache_parameters = cached)
+            @test all(==(36864), DataInterpolations.derivative(A, t[3]))
+            @test all(==(18), A(2.5 / 1024))
+        end
+        u, t = [0.0, 0, 0, 0, 2, 5, 8, 100, 100, 100], collect(0.0:9.0)
+        # At knot 4 the weights are (1, 0), their global maximum sum is 92,
+        # the weighted slope is 0, and the outer-secant mean is 3/2.
+        @test AkimaInterpolation(u, t; tol = 0).b[4] == 0
+        @test AkimaInterpolation(u, t; tol = 2 / 92).b[4] == 1.5
+        @test AkimaInterpolation(u, t; tol = 4 / (3 * 92)).b[4] ≈ 0.75
+        for modified in (false, true)
+            @test AkimaInterpolation(u, t; modified).b ==
+                AkimaInterpolation(u, t; modified, tol = 1.0e-9).b
+            for bad in (-1, NaN)
+                @test_throws ArgumentError AkimaInterpolation(u, t; modified, tol = bad)
+                @test_throws ArgumentError AkimaInterpolation(permutedims(hcat(u, u)), t; modified, tol = bad)
+                @test_throws ArgumentError AkimaInterpolation([[v, v] for v in u], t; modified, tol = bad)
+            end
+            for tol in (0, 1.0e-9)
+                # Zero-weight AD uses a secant mean, preserving affine perturbations.
+                @test ForwardDiff.derivative(
+                    a -> DataInterpolations.derivative(
+                        AkimaInterpolation(a .* t, t; modified, tol), 3.0
+                    ), 0.0
+                ) ≈ 1
+                @test ForwardDiff.derivative(
+                    a -> AkimaInterpolation(t .+ a .* t .^ 2, t; modified, tol)(2.25), 0.0
+                ) ≈ 5.0625
+                A = AkimaInterpolation(
+                    BigFloat[1, 3], BigFloat[0, 3];
+                    modified, tol, extrapolation = ExtrapolationType.Extension
+                )
+                @test A(big"1.5") ≈ 2
+                @test A(big"-3") ≈ -1
+                @test DataInterpolations.derivative(A, big"1.5") ≈ BigFloat(2) / 3
+            end
+            # Normalize before adding weights in exact mode.
+            for cutoff in (0, 1.0e-9)
+                A = AkimaInterpolation(
+                    [0.0, 0.5, 1.0, 0.5, 0.0, 0.5, 1.0] .* 1.0e308, 1.0:7.0;
+                    modified, tol = cutoff
+                )
+                @test A.b[4] ≈ -5.0e307
+                @test A(3.5) ≈ 8.125e307
+            end
+        end
+        # A common scale can erase the tiny secant that supplies the only weight.
+        A = AkimaInterpolation([2.0e300, 1.0e300, 0.0, 1.0e-300, 1.0e-300], 0:4; tol = 0)
+        @test A.b[3] ≈ -1.0e300
+        @test DataInterpolations.derivative(A, 2.0) ≈ -1.0e300
+        # Divide before doubling in the active blend, whose weights remain finite.
+        for (T, scale) in ((Float16, Float16(4096)), (Float64, ldexp(1.0, 1020)))
+            u = T.([0; cumsum([0, 0, -4, 4, -4, 0, 4, -4, 4, -3, 0, 0])]) .* scale
+            A = AkimaInterpolation(u, T.(0:12); tol = 1)
+            @test A.b[5] / scale ≈ -8 / 5 rtol = 4eps(T)
+            @test A(T(4.5)) / scale ≈ -23 / 10 rtol = 4eps(T)
+        end
+        for cached in (false, true), scale in Float16[3072, 4096]
+            u = Float16.([0; cumsum([0, 0, -4, 4, -4, 0, 4, -4, 4, -3, 0, 0])]) .* scale
+            for samples in (u, reshape(u, 1, :), [[x] for x in u])
+                A = AkimaInterpolation(samples, Float16.(0:12); tol = 1, cache_parameters = cached)
+                scalar = x -> x isa Number ? x : only(x)
+                @test scalar(DataInterpolations.derivative(A, Float16(4))) / scale ≈ -8 / 5 rtol = 4eps(Float16)
+                @test scalar(A(Float16(4.5))) / scale ≈ -23 / 10 rtol = 4eps(Float16)
+                @test scalar(DataInterpolations.derivative(A, Float16(4.5))) / scale ≈ -29 / 5 rtol = 4eps(Float16)
+            end
+        end
+        for cached in (false, true)
+            u = Float16[-40000, -40000, -40000, 0, 40000, 40000, 40000]
+            for samples in (u, reshape(u, 1, :), [[x] for x in u])
+                A = AkimaInterpolation(samples, Float16.(0:6); tol = 0, cache_parameters = cached)
+                scalar = x -> x isa Number ? x : only(x)
+                @test scalar(DataInterpolations.derivative(A, Float16(3))) ≈ Float16(40000)
+                @test scalar(A(Float16(3.5))) ≈ Float16(22500)
+            end
+        end
+        u = Float32[0, 0, 0, 0, 2.0e-18, 5.0e-18, 8.0e-18, 1.0e35, 1.0e35, 1.0e35]
+        @test AkimaInterpolation(u, Float32.(0:9); tol = 1.0e-50).b[4] ≈ 1.5f-18
+        @test AkimaInterpolation(u, Float32.(0:9); tol = 0).b[4] == 0
+        # Makima's finite weights can overflow while adding the two secants.
+        A = AkimaInterpolation(
+            [0.0, 4.0e307, 4.0e307, 4.0e307], 0.0:3.0;
+            modified = true, tol = 0
+        )
+        @test A.b[1] ≈ 5.2e307
+        @test A(0.5) ≈ 2.65e307
+
     end
 
     # Duplicate time points throw an informative error instead of silently
@@ -1203,7 +1558,7 @@ end
     @test A(2.5) ≈ (uv[1] + uv[2]) / 2
     # Test allocation-free interpolation with Vector{StaticArrays.SVector}
     u_s = [convert(SVector{length(uv[1])}, i) for i in uv]
-    @test_broken @inferred(
+    @test @inferred(
         SmoothedConstantInterpolation(
             u_s, t; d_max
         )
@@ -1274,6 +1629,107 @@ end
     @test A(2.0) == P₁(2.0) * ones(4, 3)
     @test @inferred(output_dim(A)) == 2
     @test @inferred(output_size(A)) == (4, 3)
+
+    @testset "Integral on a non-uniform grid" begin
+        # A quadratic polynomial is reproduced exactly by the spline
+        f = x -> 1 + 2x - 3x^2
+        F = x -> x + x^2 - x^3
+        t = [0.0, 0.3, 1.0, 1.4, 3.0]
+        u = f.(t)
+        for cache_parameters in (false, true)
+            A = QuadraticSpline(u, t; cache_parameters)
+            for (a, b) in ((0.0, 0.3), (0.3, 1.0), (1.4, 3.0), (0.1, 2.5), (0.0, 3.0))
+                @test DataInterpolations.integral(A, a, b) ≈ F(b) - F(a)
+            end
+            @test DataInterpolations.integral(A, 2.0) ≈ F(2.0) - F(0.0)
+            A_ext = QuadraticSpline(
+                u, t; extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A_ext, -0.5, 3.5) ≈ F(3.5) - F(-0.5)
+        end
+        A = QuadraticSpline([u u .+ 1]', t)
+        @test DataInterpolations.integral(A, 0.1, 2.5) ≈ (F(2.5) - F(0.1)) .+ [0.0, 2.4]
+
+        # Small bounds on a wide segment, and a wide extension past a narrow one,
+        # stay exact for a constant spline
+        for cache_parameters in (false, true)
+            A = QuadraticSpline(
+                Rational{Int32}[1, 1], Rational{Int32}[0, 60]; cache_parameters
+            )
+            @test DataInterpolations.integral(A, Rational{Int32}(1, 1000)) == 1 // 1000
+            A = QuadraticSpline(
+                Float16[1, 1], Float16[0, 1 / 512];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, Float16(1)) === Float16(1)
+
+            A = QuadraticSpline(
+                Float16[1, 1], Float16[0, 1 / 1024];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, Float16(0), Float16(100)) === Float16(100)
+            @test DataInterpolations.integral(A, Float16(-100), Float16(0)) === Float16(100)
+            A = QuadraticSpline(
+                Float16[0, 1 / 1024], Float16[0, 1 / 1024];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, Float16(0), Float16(100)) === Float16(5000)
+            A = QuadraticSpline(
+                Float16[0, 567, 1156], Float16[0, 1, 2];
+                extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, -Float16(77.2), Float16(0)) ===
+                Float16(367579225 / 12288)
+            h = Float16(1 / 128)
+            A = QuadraticSpline(Float16[1024, 1528, 5104], Float16[0, h, 2h]; cache_parameters)
+            @test DataInterpolations.integral(A, Float16(0), h) === Float16(7.96875)
+            @test DataInterpolations.integral(A, h, Float16(0)) === Float16(-7.96875)
+
+            # Rational integrals stay exact with integer times and narrow intervals
+            A = QuadraticSpline([1 // 7, 2 // 7], [0, 1]; cache_parameters)
+            @test DataInterpolations.integral(A, 1) === 3 // 14
+            # Int64 values keep the summed segment areas in range on 32-bit systems
+            A = QuadraticSpline(Rational{Int64}[1, 1], Int32[0, 65537]; cache_parameters)
+            @test DataInterpolations.integral(A, Rational{Int32}(1, 32769)) ===
+                Rational{Int64}(1, 32769)
+
+            # Large integer times keep the exact interval width
+            t0 = 1_700_000_000
+            A = QuadraticSpline(Float32[2, 2], [t0, t0 + 65]; cache_parameters)
+            @test DataInterpolations.integral(A, t0 + 65) === 130.0f0
+            t0 = 1_700_000_000_000_000_000
+            A = QuadraticSpline([2.0, 2.0], [t0, t0 + 129]; cache_parameters)
+            @test DataInterpolations.integral(A, t0 + 129) === 258.0
+            A = QuadraticSpline([1.0, 3.0], [t0, t0 + 1]; cache_parameters)
+            @test DataInterpolations.integral(A, t0, t0 + 1) === 2.0
+            @test DataInterpolations.integral(A, t0 + 1, t0) === -2.0
+            A = QuadraticSpline(
+                [0.0, 48.0, 243.0, 432.0],
+                Int64[0, 4_000_000_000, 9_000_000_000, 12_000_000_000]; cache_parameters
+            )
+            @test DataInterpolations.integral(A, 0, 12_000_000_000) ≈ 1.728e12 rtol = 16eps()
+            @test DataInterpolations.integral(A, 4_000_000_000, 9_000_000_000) ≈ 6.65e11 rtol = 16eps()
+            t0 = Int64(1_700_000_000) // 1
+            A = QuadraticSpline([2.0, 2.0], [t0, t0 + 1 // 10_000_000]; cache_parameters)
+            @test DataInterpolations.integral(A, t0, t0 + 1 // 10_000_000) ≈ 2.0e-7
+            @test DataInterpolations.integral(A, t0 + 1 // 20_000_000) ≈ 1.0e-7
+            q = t0 + 1 // 20_000_000
+            A = QuadraticSpline([0.0, 1.0], [t0, t0 + 1]; cache_parameters)
+            @test ForwardDiff.value(DataInterpolations.integral(A, ForwardDiff.Dual(q, one(q)))) ≈
+                1.25e-15
+            @test ForwardDiff.derivative(x -> DataInterpolations.integral(A, x), q) ≈ 5.0e-8
+
+            # Mixed signed and unsigned times
+            A = QuadraticSpline([1.0, 3.0], [-1, 0]; cache_parameters)
+            @test DataInterpolations.integral(A, -1, UInt(0)) === 2.0
+            @test DataInterpolations.integral(A, UInt(0), -1) === -2.0
+            @test DataInterpolations.integral(A, UInt(0)) === 2.0
+            A = QuadraticSpline(
+                [1.0, 2.0], UInt64[0, 1]; extrapolation = ExtrapolationType.Extension, cache_parameters
+            )
+            @test DataInterpolations.integral(A, -1 // 2, 0 // 1) === 0.375
+        end
+    end
 
     @testset "AbstractMatrix" begin
         t = 0.1:0.1:1.0
@@ -1956,6 +2412,110 @@ end
     end
 end
 
+@testset "MonotonicMakimaInterpolation" begin
+    # `true` if `v` is non-decreasing up to floating-point rounding of the cubic evaluation
+    nondecreasing(v) = all(diff(v) .>= -8 * eps(maximum(abs, v)))
+
+    @testset "Monotone data gives a monotone interpolant" begin
+        rng = StableRNG(13)
+        for _ in 1:5
+            n = rand(rng, 4:12)
+            t = cumsum(rand(rng, n))
+            u = cumsum(rand(rng, n) .^ 3)
+            tt = range(t[1], t[end]; length = 1001)
+            @test nondecreasing(MonotonicMakimaInterpolation(u, t).(tt))
+            @test nondecreasing(-MonotonicMakimaInterpolation(-u, t).(tt))
+        end
+        # Plain makima overshoots on this data, the monotone variant does not
+        u = [0.0, 0.05, 1.0, 1.05, 1.1]
+        t = [0.0, 1.0, 1.1, 2.1, 3.1]
+        tt = range(t[1], t[end]; length = 3001)
+        @test !nondecreasing(AkimaInterpolation(u, t; modified = true).(tt))
+        @test nondecreasing(MonotonicMakimaInterpolation(u, t).(tt))
+    end
+
+    @testset "Equal to makima where the limiter is inactive" begin
+        t = collect(0.1:0.1:1.0)
+        u = exp.(t)
+        A = @inferred(MonotonicMakimaInterpolation(u, t))
+        @test A isa CubicHermiteSpline
+        @test A.du == AkimaInterpolation(u, t; modified = true).b
+    end
+
+    @testset "Flat segments stay flat" begin
+        u = [0.0, 1.0, 1.0, 1.0, 2.0, 3.0, 3.0]
+        t = collect(0.0:6.0)
+        A = MonotonicMakimaInterpolation(u, t)
+        @test all(A.(range(1.0, 3.0; length = 101)) .== 1.0)
+        @test all(A.(range(5.0, 6.0; length = 101)) .== 3.0)
+        @test nondecreasing(A.(range(0.0, 6.0; length = 601)))
+    end
+
+    @testset "Limiter scaling" begin
+        # Makima slopes [-3.5, 4.76, ...]: the sign pass zeroes the first one (opposite
+        # sign to the secant), the limiter scales the second one to 3 s₁.
+        u = [0.0, 0.05, 1.0, 1.05, 1.1]
+        t = [0.0, 1.0, 1.1, 2.1, 3.1]
+        B = AkimaInterpolation(u, t; modified = true)
+        A = MonotonicMakimaInterpolation(u, t)
+        @test A.du[1] == 0
+        @test A.du[2] ≈ 3 * 0.05
+        @test A.du[3:end] == B.b[3:end]
+
+        # A shallow segment between two steep ones: both end slopes are multiplied by
+        # r = 3 / max(α, β), so the larger goes to 3s (up to rounding) and the ratio is kept
+        u = [0.0, 1.0, 2.0, 2.1, 2.6, 3.1]
+        t = collect(0.0:5.0)
+        B = AkimaInterpolation(u, t; modified = true)
+        A = MonotonicMakimaInterpolation(u, t)
+        s = (u[4] - u[3]) / (t[4] - t[3])
+        r = 3 / (max(B.b[3], B.b[4]) / s)
+        @test r < 1
+        @test A.du[3] ≈ r * B.b[3]
+        @test A.du[4] ≈ r * B.b[4]
+        @test max(A.du[3], A.du[4]) ≈ 3s
+        @test A.du[[1, 2, 5, 6]] == B.b[[1, 2, 5, 6]]
+    end
+
+    @testset "Promoted array slopes" begin
+        u, t = [0, 1, 4, 9], [0.0, 1.0, 2.0, 3.0]
+        g = ForwardDiff.gradient(tt -> MonotonicMakimaInterpolation(float.(u), tt)(0.5), t)
+        for shape in (x -> reshape(x, 1, :), x -> [[v] for v in x])
+            @test only(MonotonicMakimaInterpolation(shape(u), Int.(t))(0.5)) ≈ 0.3125
+            @test ForwardDiff.gradient(
+                tt -> only(MonotonicMakimaInterpolation(shape(float.(u)), tt)(0.5)), t
+            ) ≈ g
+        end
+    end
+
+    @testset "Unitful slopes" begin
+        for u in ([0.0, 1.0, 4.0, 9.0], zeros(4))
+            A = MonotonicMakimaInterpolation(u * u"m", [0.0, 1.0, 2.0, 3.0]u"s")
+            reference = MonotonicMakimaInterpolation(u, [0.0, 1.0, 2.0, 3.0])(0.5)
+            @test A(0.5u"s") ≈ reference * u"m"
+        end
+    end
+
+    @testset "2-point tables" begin
+        A = MonotonicMakimaInterpolation([1.0, 3.0], [0.0, 2.0])
+        @test A.du == [1.0, 1.0]
+        @test A.(0.0:0.25:2.0) ≈ 1.0 .+ (0.0:0.25:2.0)
+        @test MonotonicMakimaInterpolation([1.0, 1.0], [0.0, 2.0]).du == [0.0, 0.0]
+    end
+
+    @testset "Extrapolation and caching" begin
+        u = [0.0, 0.05, 1.0, 1.05, 1.1]
+        t = [0.0, 1.0, 1.1, 2.1, 3.1]
+        A = MonotonicMakimaInterpolation(u, t)
+        @test_throws DataInterpolations.LeftExtrapolationError A(-1.0)
+        A_lin = MonotonicMakimaInterpolation(u, t; extrapolation = ExtrapolationType.Linear)
+        @test A_lin(4.0) ≈ u[end] + 0.9 * A.du[end]
+        A_cached = MonotonicMakimaInterpolation(u, t; cache_parameters = true)
+        tt = range(t[1], t[end]; length = 101)
+        @test A_cached.(tt) ≈ A.(tt)
+    end
+end
+
 @testset "Quintic Hermite Spline" begin
     test_interpolation_type(QuinticHermiteSpline)
 
@@ -2197,6 +2757,50 @@ end
     end
 end
 
+@testset "OffsetArray batch safety" begin
+    t = collect(1.0:10.0)
+    u = sin.(t)
+    mk = (
+        LinearInterpolation = (u, t) -> LinearInterpolation(u, t),
+        QuadraticInterpolation = (u, t) -> QuadraticInterpolation(u, t),
+        AkimaInterpolation = (u, t) -> AkimaInterpolation(u, t),
+        ConstantInterpolation = (u, t) -> ConstantInterpolation(u, t),
+        QuadraticSpline = (u, t) -> QuadraticSpline(u, t),
+        CubicSpline = (u, t) -> CubicSpline(u, t),
+        CubicHermiteSpline = (u, t) -> CubicHermiteSpline(cos.(t), u, t),
+        QuinticHermiteSpline = (u, t) -> QuinticHermiteSpline(-u, cos.(t), u, t),
+    )
+    q_sorted = [1.5, 2.5, 3.5]
+    q_unsorted = [3.5, 1.5, 2.5]
+    for (name, f) in pairs(mk)
+        A = f(u, t)
+        @testset "$name" begin
+            for q in (q_sorted, q_unsorted)
+                ref = A.(q)
+                out1 = zeros(3)
+                A(out1, OffsetArray(copy(q), 1))
+                @test out1 ≈ ref
+                out2 = OffsetArray(zeros(3), 1)
+                A(out2, q)
+                @test collect(out2) ≈ ref
+                out3 = OffsetArray(zeros(3), 1)
+                A(out3, OffsetArray(copy(q), 1))
+                @test collect(out3) ≈ ref
+
+                sentinel = 999.0
+                padded = fill(sentinel, length(q) + 2)
+                out_view = OffsetArray(view(padded, 2:(length(q) + 1)), -1)
+                A(out_view, OffsetArray(copy(q), 1))
+                @test collect(out_view) ≈ ref
+                @test first(padded) == last(padded) == sentinel
+            end
+            out = zeros(3)
+            A(out, q_sorted)
+            @test out ≈ A.(q_sorted)
+        end
+    end
+end
+
 # missing values handling tests
 u = [1.0, 4.0, 9.0, 16.0, 25.0, missing, missing]
 t = [1.0, 2.0, 3.0, 4.0, missing, 6.0, missing]
@@ -2253,6 +2857,16 @@ f_cubic_spline = c -> square(CubicSpline, c)
     end
 end
 
+@testset "munge_data rejects unsorted t for matrix/N-d u" begin
+    # The vector `munge_data` method already rejects unsorted `t`; the matrix and
+    # N-d methods silently accepted it and returned wrong values
+    # (https://github.com/SciML/DataInterpolations.jl, candidate 5).
+    us = [1.0, 2.0, 3.0, 4.0]
+    ts = [1.0, 3.0, 2.0, 4.0]
+    @test_throws ArgumentError LinearInterpolation([us'; us'], ts)
+    @test_throws ArgumentError LinearInterpolation(reshape(vcat(us, us), 2, 1, 4), ts)
+end
+
 @testset "user error" begin
     @test_throws ArgumentError LinearInterpolation(rand(10), rand(10))
     @test_throws ArgumentError LinearInterpolation(1:10, rand(10))
@@ -2287,6 +2901,7 @@ end
     @test_nowarn bsa = BSplineApprox(x, t, 3, 20, :Average)
     @test_nowarn ai = AkimaInterpolation(x, t)
     @test_nowarn pc = PCHIPInterpolation(x, t)
+    @test_nowarn mmi = MonotonicMakimaInterpolation(x, t)
     @test_nowarn bsi = BSplineInterpolation(x, t, 3, :Average)
     @test_nowarn qs = QuadraticSpline(x, t)
     # `SmoothArcLengthInterpolation` fits circle/line segments, which requires branching on

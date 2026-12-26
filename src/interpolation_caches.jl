@@ -71,13 +71,15 @@ struct LinearInterpolation{
     end
 end
 
-function LinearInterpolation(
+# A fixed cache_parameters setting determines the lengths and types of static caches.
+Base.@constprop :aggressive function LinearInterpolation(
         u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -90,7 +92,7 @@ function LinearInterpolation(
         u, t, nothing, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return LinearInterpolation(
         u, t, I, p, extrapolation_left, extrapolation_right,
         cache_parameters, t_props
@@ -134,12 +136,12 @@ A = QuadraticInterpolation([1.0, 4.0, 9.0], [1.0, 2.0, 3.0])
 A(2.5)
 ```
 """
-struct QuadraticInterpolation{uType, tType, IType, pType, T, propsType} <:
+struct QuadraticInterpolation{uType, tType, IType, pCacheType, T, propsType} <:
     AbstractInterpolation{T}
     u::uType
     t::tType
     I::IType
-    p::QuadraticParameterCache{pType}
+    p::pCacheType
     mode::Symbol
     extrapolation_left::ExtrapolationType.T
     extrapolation_right::ExtrapolationType.T
@@ -155,7 +157,7 @@ struct QuadraticInterpolation{uType, tType, IType, pType, T, propsType} <:
             error("mode should be :Forward or :Backward for QuadraticInterpolation")
         kind = _resolve_strategy_kind(t, t_props)
         return new{
-            typeof(u), typeof(t), typeof(I), typeof(p.α),
+            typeof(u), typeof(t), typeof(I), typeof(p),
             eltype(u), typeof(t_props),
         }(
             u, t, I, p, mode, extrapolation_left, extrapolation_right,
@@ -164,13 +166,14 @@ struct QuadraticInterpolation{uType, tType, IType, pType, T, propsType} <:
     end
 end
 
-function QuadraticInterpolation(
+Base.@constprop :aggressive function QuadraticInterpolation(
         u, t, mode; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -179,20 +182,21 @@ function QuadraticInterpolation(
     check_no_duplicate_t(QuadraticInterpolation, t)
     check_min_length(QuadraticInterpolation, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
-    p = QuadraticParameterCache(u, t, cache_parameters, mode)
+    p = @inline QuadraticParameterCache(u, t, cache_parameters, mode)
     A = QuadraticInterpolation(
         u, t, nothing, p, mode, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return QuadraticInterpolation(
         u, t, I, p, mode, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function QuadraticInterpolation(u, t; kwargs...)
-    return QuadraticInterpolation(u, t, :Forward; kwargs...)
+Base.@constprop :aggressive function QuadraticInterpolation(u, t; kwargs...)
+    @inline
+    return @inline QuadraticInterpolation(u, t, :Forward; kwargs...)
 end
 
 """
@@ -281,7 +285,7 @@ function LagrangeInterpolation(
 end
 
 """
-    AkimaInterpolation(u, t; modified = false, extrapolation::ExtrapolationType.T = ExtrapolationType.None, extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
+    AkimaInterpolation(u, t; modified = false, tol = 1.0e-9, extrapolation::ExtrapolationType.T = ExtrapolationType.None, extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None, cache_parameters = false)
 
 It is a spline interpolation built from cubic polynomials. It forms a continuously differentiable function. For more details, refer: [https://en.wikipedia.org/wiki/Akima_spline](https://en.wikipedia.org/wiki/Akima_spline).
@@ -299,6 +303,14 @@ Extrapolation extends the last cubic polynomial on each side.
     and oscillation on data with flat regions or repeated values. See
     [https://blogs.mathworks.com/cleve/2019/04/29/makima-piecewise-cubic-interpolation/](https://blogs.mathworks.com/cleve/2019/04/29/makima-piecewise-cubic-interpolation/).
     Defaults to `false`.
+  - `tol`: non-negative relative cutoff for the knot weights (default `1e-9`).
+    The cutoff is `tol` times the largest sum of weights over all knots.
+    Below half the cutoff the slope uses the mean of the outer secants (classic
+    Akima) or the adjacent secants (makima);
+    between half and the full cutoff it blends continuously into the weighted slope.
+    `tol = 0` disables the cutoff. At zero weights the same secant mean is used,
+    preserving affine perturbations under automatic differentiation (the general
+    zero-weight stencil need not be differentiable).
   - `extrapolation`: The extrapolation type applied left and right of the data. Possible options
     are `ExtrapolationType.None` (default), `ExtrapolationType.Constant`, `ExtrapolationType.Linear`
     `ExtrapolationType.Extension`, `ExtrapolationType.Periodic` and `ExtrapolationType.Reflective`.
@@ -361,19 +373,96 @@ struct AkimaInterpolation{
     end
 end
 
-# In-place scalar kernel for computing the Akima / makima coefficients.
-# Allocates a single length-(n+3) buffer for the padded divided differences;
-# every other intermediate (dm, f1, f2, f12, w1, w2, ind, b-default) from the
-# original vectorized formulation is fused into a scalar pass.
-function _akima_init!(
-        b::AbstractVector{T}, c::AbstractVector{T}, d::AbstractVector{T},
-        u::AbstractVector, t::AbstractVector, ::Val{modified}
-    ) where {T, modified}
+# Abstractly declared samples may contain wider values than their first entry.
+function _akima_slope_type(u, t)
+    U = isconcretetype(eltype(u)) ? eltype(u) : mapreduce(typeof, promote_type, u)
+    V = isconcretetype(eltype(t)) ? eltype(t) : mapreduce(typeof, promote_type, t)
+    return typeof(_wide_diff(oneunit(U), zero(U)) / _wide_diff(oneunit(V), zero(V)))
+end
+
+# Concrete noninteger samples retain Akima's original coefficient precision.
+function _akima_coefficient_type(u, t)
+    U = eltype(u)
+    T = isconcretetype(U) && !(U <: Integer) ? U : _akima_slope_type(u, t)
+    if length(t) == 2 && T <: Union{Float16, Complex{Float16}}
+        values = collect(u)
+        dim = length(values) ÷ 2
+        for i in 1:dim
+            slope = _akima_secant(values[i], values[i + dim], t[1], t[2])
+            stored = convert(T, slope)
+            if (isfinite(slope) && !isfinite(stored)) || (!iszero(slope) && iszero(stored))
+                return promote_type(T, typeof(slope))
+            end
+        end
+    end
+    return T
+end
+
+# Widen before subtraction and division on the two-point path.
+_akima_secant(a, b, l, r) =
+    _wide_diff(_akima_weight_value(b), _akima_weight_value(a)) /
+    _wide_diff(_akima_weight_value(r), _akima_weight_value(l))
+
+# Float16 needs room for both subnormal weights and large sums.
+_akima_weight_value(x) = x
+_akima_weight_value(x::Float16) = Float32(x)
+_akima_weight_value(x::Complex{Float16}) = ComplexF32(x)
+
+# Compare values rather than Dual partials at zero weights, including nested AD.
+_akima_primal(x) = x
+_akima_primal(x::ForwardDiff.Dual) = _akima_primal(ForwardDiff.value(x))
+# Round the tolerance to the weight type before multiplying, as the fixed default
+# cutoff always did. Only a nonzero tolerance that rounds to zero is instead applied
+# in its own precision, so that a tiny tolerance can give a representable cutoff.
+function _akima_cutoff(tol, w)
+    r = oftype(one(w), tol)
+    return iszero(r) & !iszero(tol) ? oftype(w, tol * w) : r * w
+end
+# Exact weights first approximate the tolerance in `I`: `Rational{Int64}(1.0e-9)` has
+# a denominator near `typemax(Int64)`. So a tolerance below about `1 / typemax(I)`
+# gives a zero cutoff, and one of at least `typemax(I)` gives `1 // 0`, which like an
+# infinite floating cutoff selects the secant mean everywhere (`iszero` avoids
+# `(1 // 0) * 0`). Given that approximation, the cutoff and its comparisons are exact:
+# both factors fit `I`, so their product and its half fit the widened type.
+function _akima_cutoff(tol, w::Rational{I}) where {I}
+    iszero(w) && return zero(widen(w))
+    return widen(rationalize(I, tol)) * widen(w)
+end
+_akima_sum_overflows(x) = false
+_akima_sum_overflows(x::AbstractFloat) = isinf(x)
+_akima_sum_overflows(x::ForwardDiff.Dual) = _akima_sum_overflows(ForwardDiff.value(x))
+
+# In-place scalar kernel for the Akima / makima knot slopes `b` (length n).
+# `m` is a length-(n+3) buffer that is filled with the padded divided differences:
+# `m[k + 2]` is the secant of segment `k` (k = 1, ..., n - 1), and `m[1:2]`,
+# `m[n + 2:n + 3]` are the linearly extrapolated ghost secants. Every other intermediate
+# (dm, f1, f2, f12, w1, w2, ind, b-default) of the original vectorized formulation is
+# fused into a scalar pass.
+# `tol = 0` needs no maximum weight, as its cutoff is zero; specialize on it so that
+# older Julia versions also drop the first pass.
+@inline function _akima_slopes!(b, m, u, t, modified, tol::Real = 1.0e-9)
+    if iszero(tol)
+        return _akima_slopes!(b, m, u, t, modified, tol, Val(true))
+    end
+    return _akima_slopes!(b, m, u, t, modified, tol, Val(false))
+end
+
+function _akima_slopes!(
+        b::AbstractVector{T}, m::AbstractVector{T},
+        u::AbstractVector, t::AbstractVector, ::Val{modified}, tol::Real, ::Val{exact}
+    ) where {T, modified, exact}
     n = length(u)
-    m = Vector{T}(undef, n + 3)
     @inbounds begin
         for i in 1:(n - 1)
-            m[i + 2] = (u[i + 1] - u[i]) / (t[i + 1] - t[i])
+            m[i + 2] = n == 2 ? _akima_secant(u[i], u[i + 1], t[i], t[i + 1]) :
+                _wide_diff(u[i + 1], u[i]) / _wide_diff(t[i + 1], t[i])
+        end
+        if n == 2
+            # A single secant: its linear extrapolation is the secant itself, which
+            # makes both knot slopes equal to it (a straight line).
+            m[1] = m[2] = m[4] = m[5] = m[3]
+            b[1] = b[2] = m[3]
+            return nothing
         end
         m[2] = 2 * m[3] - m[4]
         m[1] = 2 * m[2] - m[3]
@@ -381,47 +470,131 @@ function _akima_init!(
         m[n + 3] = 2 * m[n + 2] - m[n + 1]
 
         # First pass: maximum weight, used as the small-weight cutoff
-        wmax = zero(T)
-        for i in 1:n
+        wmax = abs(_akima_weight_value(zero(T)))
+        wmax_half = zero(wmax)
+        for i in 1:(exact ? 0 : n)
+            mll, ml, mr, mrr = _akima_weight_value.(
+                (
+                    m[i], m[i + 1], m[i + 2], m[i + 3],
+                )
+            )
             if modified
-                w1 = abs(m[i + 3] - m[i + 2]) + abs(m[i + 3] + m[i + 2]) / 2
-                w2 = abs(m[i + 1] - m[i]) + abs(m[i + 1] + m[i]) / 2
+                w1 = abs(mrr - mr) + abs(mrr / 2 + mr / 2)
+                w2 = abs(ml - mll) + abs(ml / 2 + mll / 2)
             else
-                w1 = abs(m[i + 3] - m[i + 2])
-                w2 = abs(m[i + 1] - m[i])
+                w1 = abs(mrr - mr)
+                w2 = abs(ml - mll)
             end
             w12 = w1 + w2
             wmax = ifelse(w12 > wmax, w12, wmax)
+            w12_half = T <: Rational ? w12 : w1 / 2 + w2 / 2
+            wmax_half = ifelse(w12_half > wmax_half, w12_half, wmax_half)
         end
-        tol = T(1.0e-9) * wmax
+        half = _akima_sum_overflows(wmax)
+        cutoff = _akima_cutoff(tol, half ? wmax_half : wmax)
 
         # Second pass: coefficients
         for i in 1:n
+            mll, ml, mr, mrr = _akima_weight_value.(
+                (
+                    m[i], m[i + 1], m[i + 2], m[i + 3],
+                )
+            )
             if modified
-                w1 = abs(m[i + 3] - m[i + 2]) + abs(m[i + 3] + m[i + 2]) / 2
-                w2 = abs(m[i + 1] - m[i]) + abs(m[i + 1] + m[i]) / 2
-                bdefault = (m[i + 1] + m[i + 2]) / 2
+                w1 = abs(mrr - mr) + abs(mrr / 2 + mr / 2)
+                w2 = abs(ml - mll) + abs(ml / 2 + mll / 2)
+                p, q = m[i + 1], m[i + 2]
             else
-                w1 = abs(m[i + 3] - m[i + 2])
-                w2 = abs(m[i + 1] - m[i])
-                bdefault = (m[i + 3] + m[i]) / 2
+                w1 = abs(mrr - mr)
+                w2 = abs(ml - mll)
+                p, q = m[i + 3], m[i]
             end
-            w12 = w1 + w2
-            # `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries.
-            b[i] = ifelse(w12 > tol, (w1 * m[i + 1] + w2 * m[i + 2]) / w12, bdefault)
-        end
-
-        for i in 1:(n - 1)
-            dt = t[i + 1] - t[i]
-            c[i] = (3 * m[i + 2] - 2 * b[i] - b[i + 1]) / dt
-            d[i] = (b[i] + b[i + 1] - 2 * m[i + 2]) / (dt * dt)
+            w12 = half ? w1 / 2 + w2 / 2 : w1 + w2
+            b[i] = _akima_knot_slope(w1, w2, w12, cutoff, m[i + 1], m[i + 2], p, q)
         end
     end
     return nothing
 end
 
-function AkimaInterpolation(
-        u::AbstractVector{<:Number}, t; modified::Bool = false,
+# Knot slope from the weights `w1`, `w2` (sum `w12`) of the secants `ml`, `mr`.
+# Weights up to `cutoff / 2` are rounding noise and give `bdefault = (p + q) / 2`,
+# weights above `cutoff` the weighted slope; the band between blends the two linearly
+# so the slope is continuous in `u`. Scaling by `s = max(w1, w2)` keeps `w * m` finite.
+# A zero cutoff (`tol = 0`) leaves the band empty: only zero weights give `bdefault`.
+# `ifelse`, not `?:`, so `u` may hold symbolic (e.g. Symbolics.Num) entries. The
+# decisions compare primal values, so zero Dual weights keep the partials of
+# `bdefault`, also under nested AD. Outside the band the blend's divisor is guarded,
+# so that the discarded blend cannot produce NaN partials.
+@inline function _akima_knot_slope(w1, w2, w12, cutoff, ml, mr, p, q)
+    bdefault = (p + q) / 2
+    full = _akima_primal(w12) > _akima_primal(cutoff)
+    part = _akima_primal(w12) > _akima_primal(cutoff) / 2
+    s = ifelse(part, ifelse(w1 > w2, w1, w2), oneunit(w12))
+    denom = ifelse(part, w1 / s + w2 / s, one(w12))
+    bw = (w1 / s / denom) * ml + (w2 / s / denom) * mr
+    blend = part & !full
+    λ = 2 * (ifelse(blend, w12, zero(w12)) / ifelse(blend, cutoff, oneunit(cutoff))) - 1
+    return ifelse(full, bw, ifelse(part, bdefault + λ * (bw - bdefault), bdefault))
+end
+
+# Rational arithmetic throws on overflow and on `0 * (1 // 0)`, so it only evaluates
+# the selected branch. A zero cutoff (`rationalize(Int16, 1.0e-9) == 0`) then leaves
+# the band empty instead of dividing by it, and a `1 // 0` cutoff selects `bdefault`.
+function _akima_knot_slope(w1, w2, w12::Rational, cutoff, ml, mr, p, q)
+    w12 > cutoff / 2 || return (p + q) / 2
+    s = ifelse(w1 > w2, w1, w2)
+    denom = w1 / s + w2 / s
+    bw = (w1 / s / denom) * ml + (w2 / s / denom) * mr
+    w12 > cutoff && return bw
+    bdefault = (p + q) / 2
+    λ = 2 * (w12 / cutoff) - 1
+    return bdefault + λ * (bw - bdefault)
+end
+
+# Branch before constructing Val flags so a runtime `modified` does not box `tol`.
+@inline function _akima_init!(b, c, d, u, t, modified::Bool, tol::Real)
+    if modified
+        return _akima_init!(b, c, d, u, t, Val(true), tol)
+    end
+    return _akima_init!(b, c, d, u, t, Val(false), tol)
+end
+
+# In-place scalar kernel for computing the Akima / makima coefficients.
+function _akima_init!(
+        b::AbstractVector{T}, c::AbstractVector{T}, d::AbstractVector{T},
+        u::AbstractVector, t::AbstractVector, ::Val{modified}, tol::Real
+    ) where {T, modified}
+    n = length(u)
+    m = Vector{T}(undef, n + 3)
+    _akima_slopes!(b, m, u, t, Val(modified), tol)
+    if n == 2
+        fill!(c, zero(T))
+        fill!(d, zero(T))
+        return nothing
+    end
+    @inbounds begin
+        for i in 1:(n - 1)
+            dt = _wide_diff(t[i + 1], t[i])
+            # Rational coefficients need exact integer intervals. Other coefficients
+            # retain floating interval arithmetic for large fixed-width knots.
+            dt = dt isa Integer && !(T <: Rational) ? float(dt) : dt
+            l = m[i + 2] - b[i]
+            r = m[i + 2] - b[i + 1]
+            c[i] = (2 * l + r) / dt
+            # Divide twice so an exact integer interval need not be squared.
+            d[i] = -(l + r) / dt / dt
+        end
+    end
+    return nothing
+end
+
+function check_akima_tol(tol::Real)
+    tol >= 0 || throw(ArgumentError("`tol` must be non-negative, but `tol = $tol` was given."))
+    return nothing
+end
+
+Base.@constprop :aggressive function AkimaInterpolation(
+        u::AbstractVector{<:Number}, t; modified::Bool = false, tol::Real = 1.0e-9,
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -435,19 +608,20 @@ function AkimaInterpolation(
     u, t = munge_data(u, t)
     check_no_duplicate_t(AkimaInterpolation, t)
     check_min_length(AkimaInterpolation, t)
+    check_akima_tol(tol)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
-    T = eltype(u)
+    T = _akima_coefficient_type(u, t)
     b = Vector{T}(undef, n)
     c = Vector{T}(undef, n - 1)
     d = Vector{T}(undef, n - 1)
-    _akima_init!(b, c, d, u, t, Val(modified))
+    _akima_init!(b, c, d, u, t, modified, tol)
 
     A = AkimaInterpolation(
         u, t, nothing, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return AkimaInterpolation(
         u, t, I, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -458,8 +632,8 @@ end
 # `_akima_init!` kernel on a length-`n` scalar slice per leading index (row of a Matrix,
 # component of a Vector{Vector}, ...). Akima's weights are defined per-dimension, so this
 # is not simply a broadcast of the scalar formula, unlike e.g. QuadraticInterpolation.
-function AkimaInterpolation(
-        u::AbstractArray{T, N}, t; modified::Bool = false,
+Base.@constprop :aggressive function AkimaInterpolation(
+        u::AbstractArray{T, N}, t; modified::Bool = false, tol::Real = 1.0e-9,
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -473,12 +647,14 @@ function AkimaInterpolation(
     u, t = munge_data(u, t)
     check_no_duplicate_t(AkimaInterpolation, t)
     check_min_length(AkimaInterpolation, t)
+    check_akima_tol(tol)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
     dims = size(u)[1:(end - 1)]
-    b = Array{T}(undef, dims..., n)
-    c = Array{T}(undef, dims..., n - 1)
-    d = Array{T}(undef, dims..., n - 1)
+    S = _akima_coefficient_type(u, t)
+    b = Array{S}(undef, dims..., n)
+    c = Array{S}(undef, dims..., n - 1)
+    d = Array{S}(undef, dims..., n - 1)
     u_flat = reshape(u, :, n)
     b_flat = reshape(b, :, n)
     c_flat = reshape(c, :, n - 1)
@@ -486,7 +662,7 @@ function AkimaInterpolation(
     for i in axes(u_flat, 1)
         _akima_init!(
             view(b_flat, i, :), view(c_flat, i, :), view(d_flat, i, :),
-            view(u_flat, i, :), t, Val(modified)
+            view(u_flat, i, :), t, modified, tol
         )
     end
 
@@ -494,15 +670,15 @@ function AkimaInterpolation(
         u, t, nothing, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return AkimaInterpolation(
         u, t, I, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function AkimaInterpolation(
-        u::AbstractVector{<:AbstractVector{T}}, t; modified::Bool = false,
+Base.@constprop :aggressive function AkimaInterpolation(
+        u::AbstractVector{<:AbstractVector{T}}, t; modified::Bool = false, tol::Real = 1.0e-9,
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -516,18 +692,20 @@ function AkimaInterpolation(
     u, t = munge_data(u, t)
     check_no_duplicate_t(AkimaInterpolation, t)
     check_min_length(AkimaInterpolation, t)
+    check_akima_tol(tol)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
     n = length(t)
     dim = length(u[1])
-    b = [Vector{T}(undef, dim) for _ in 1:n]
-    c = [Vector{T}(undef, dim) for _ in 1:(n - 1)]
-    d = [Vector{T}(undef, dim) for _ in 1:(n - 1)]
+    S = _akima_coefficient_type(Iterators.flatten(u), t)
+    b = [Vector{S}(undef, dim) for _ in 1:n]
+    c = [Vector{S}(undef, dim) for _ in 1:(n - 1)]
+    d = [Vector{S}(undef, dim) for _ in 1:(n - 1)]
     for j in 1:dim
         u_j = [u_[j] for u_ in u]
-        b_j = Vector{T}(undef, n)
-        c_j = Vector{T}(undef, n - 1)
-        d_j = Vector{T}(undef, n - 1)
-        _akima_init!(b_j, c_j, d_j, u_j, t, Val(modified))
+        b_j = Vector{S}(undef, n)
+        c_j = Vector{S}(undef, n - 1)
+        d_j = Vector{S}(undef, n - 1)
+        _akima_init!(b_j, c_j, d_j, u_j, t, modified, tol)
         for i in 1:n
             b[i][j] = b_j[i]
         end
@@ -541,7 +719,7 @@ function AkimaInterpolation(
         u, t, nothing, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return AkimaInterpolation(
         u, t, I, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -613,13 +791,14 @@ struct ConstantInterpolation{uType, tType, IType, T, propsType} <:
     end
 end
 
-function ConstantInterpolation(
+Base.@constprop :aggressive function ConstantInterpolation(
         u, t; dir = :left, extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -630,7 +809,7 @@ function ConstantInterpolation(
         u, t, nothing, dir, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return ConstantInterpolation(
         u, t, I, dir, extrapolation_left, extrapolation_right,
         cache_parameters, t_props
@@ -706,13 +885,14 @@ struct SmoothedConstantInterpolation{
     end
 end
 
-function SmoothedConstantInterpolation(
+Base.@constprop :aggressive function SmoothedConstantInterpolation(
         u, t; d_max = Inf, extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
         cache_parameters = false,
         search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
     )
+    @inline
     extrapolation_left,
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
@@ -720,14 +900,14 @@ function SmoothedConstantInterpolation(
     u, t = munge_data(u, t)
     check_min_length(SmoothedConstantInterpolation, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
-    p = SmoothedConstantParameterCache(
+    p = @inline SmoothedConstantParameterCache(
         u, t, cache_parameters, d_max, extrapolation_left, extrapolation_right
     )
     A = SmoothedConstantInterpolation(
         u, t, nothing, p, d_max, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return SmoothedConstantInterpolation(
         u, t, I, p, d_max, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -770,13 +950,13 @@ A(2.5)
 ```
 """
 struct QuadraticSpline{
-        uType, tType, IType, pType, kType, cType, scType, T, propsType,
+        uType, tType, IType, pCacheType, kType, cType, scType, T, propsType,
     } <:
     AbstractInterpolation{T}
     u::uType
     t::tType
     I::IType
-    p::QuadraticSplineParameterCache{pType}
+    p::pCacheType
     k::kType # knot vector
     c::cType # B-spline control points
     sc::scType # Spline coefficients (preallocated memory)
@@ -792,7 +972,7 @@ struct QuadraticSpline{
         )
         kind = _resolve_strategy_kind(t, t_props)
         return new{
-            typeof(u), typeof(t), typeof(I), typeof(p.α), typeof(k),
+            typeof(u), typeof(t), typeof(I), typeof(p), typeof(k),
             typeof(c), typeof(sc), eltype(u), typeof(t_props),
         }(
             u,
@@ -812,7 +992,7 @@ struct QuadraticSpline{
     end
 end
 
-function QuadraticSpline(
+Base.@constprop :aggressive function QuadraticSpline(
         u::AbstractVector{<:Number}, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -839,14 +1019,14 @@ function QuadraticSpline(
         u, t, nothing, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return QuadraticSpline(
         u, t, I, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function QuadraticSpline(
+Base.@constprop :aggressive function QuadraticSpline(
         u::AbstractVector, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -881,14 +1061,14 @@ function QuadraticSpline(
         u, t, nothing, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return QuadraticSpline(
         u, t, I, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function QuadraticSpline(
+Base.@constprop :aggressive function QuadraticSpline(
         u::AbstractArray{T, N}, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -916,7 +1096,7 @@ function QuadraticSpline(
         u, t, nothing, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return QuadraticSpline(
         u, t, I, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -958,12 +1138,12 @@ A = CubicSpline([1.0, 4.0, 9.0, 16.0], [1.0, 2.0, 3.0, 4.0])
 A(2.5)
 ```
 """
-struct CubicSpline{uType, tType, IType, pType, hType, zType, T, propsType} <:
+struct CubicSpline{uType, tType, IType, pCacheType, hType, zType, T, propsType} <:
     AbstractInterpolation{T}
     u::uType
     t::tType
     I::IType
-    p::CubicSplineParameterCache{pType}
+    p::pCacheType
     h::hType
     z::zType
     extrapolation_left::ExtrapolationType.T
@@ -978,7 +1158,7 @@ struct CubicSpline{uType, tType, IType, pType, hType, zType, T, propsType} <:
         )
         kind = _resolve_strategy_kind(t, t_props)
         return new{
-            typeof(u), typeof(t), typeof(I), typeof(p.c₁),
+            typeof(u), typeof(t), typeof(I), typeof(p),
             typeof(h), typeof(z), eltype(u), typeof(t_props),
         }(
             u,
@@ -997,7 +1177,7 @@ struct CubicSpline{uType, tType, IType, pType, hType, zType, T, propsType} <:
     end
 end
 
-function CubicSpline(
+Base.@constprop :aggressive function CubicSpline(
         u::AbstractVector{<:Number},
         t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
@@ -1037,14 +1217,14 @@ function CubicSpline(
         u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
         u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function CubicSpline(
+Base.@constprop :aggressive function CubicSpline(
         u::AbstractArray{T, N},
         t;
         extrapolation::ExtrapolationType.T = ExtrapolationType.None,
@@ -1088,14 +1268,14 @@ function CubicSpline(
         u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
         u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
 
-function CubicSpline(
+Base.@constprop :aggressive function CubicSpline(
         u::AbstractVector, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -1130,7 +1310,7 @@ function CubicSpline(
         u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
         u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1720,14 +1900,14 @@ A(2.5)
 ```
 """
 struct CubicHermiteSpline{
-        uType, tType, IType, duType, pType, T, propsType,
+        uType, tType, IType, duType, pCacheType, T, propsType,
     } <:
     AbstractInterpolation{T}
     du::duType
     u::uType
     t::tType
     I::IType
-    p::CubicHermiteParameterCache{pType}
+    p::pCacheType
     extrapolation_left::ExtrapolationType.T
     extrapolation_right::ExtrapolationType.T
     iguesser::Guesser{tType}
@@ -1741,7 +1921,7 @@ struct CubicHermiteSpline{
         kind = _resolve_strategy_kind(t, t_props)
         return new{
             typeof(u), typeof(t), typeof(I), typeof(du),
-            typeof(p.c₁), eltype(u), typeof(t_props),
+            typeof(p), eltype(u), typeof(t_props),
         }(
             du, u, t, I, p, extrapolation_left, extrapolation_right,
             Guesser(t), t_props, kind, cache_parameters
@@ -1749,7 +1929,7 @@ struct CubicHermiteSpline{
     end
 end
 
-function CubicHermiteSpline(
+Base.@constprop :aggressive function CubicHermiteSpline(
         du, u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -1770,7 +1950,7 @@ function CubicHermiteSpline(
         du, u, t, nothing, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return CubicHermiteSpline(
         du, u, t, I, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1828,6 +2008,90 @@ function PCHIPInterpolation(u, t; kwargs...)
 end
 
 """
+    MonotonicMakimaInterpolation(u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None, extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
+        extrapolation_right::ExtrapolationType.T = ExtrapolationType.None, cache_parameters = false)
+
+A shape-preserving variant of the modified Akima (makima) interpolation. It is a
+[`CubicHermiteSpline`](@ref) whose derivative values `du` are the makima slopes of
+[`AkimaInterpolation`](@ref) with `modified = true`, passed through a Fritsch–Carlson
+monotonicity limiter. On every segment where the data is monotone the interpolant is
+monotone, it never overshoots the data (local extrema of the interpolant are at data
+points), and flat segments of the data stay flat. Where steps 2 and 3 below leave the
+slopes unchanged, the interpolant matches `AkimaInterpolation(u, t; modified = true)`
+mathematically; mixed input precisions can lead to different rounding.
+
+With secants `s_k = (u[k + 1] - u[k]) / (t[k + 1] - t[k])`, the slope `d_i` at knot `i` is
+computed in three steps:
+
+ 1. **Makima slopes.** `d_i = (w₁ s_{i-1} + w₂ s_i) / (w₁ + w₂)` with
+    `w₁ = |s_{i+1} - s_i| + |s_{i+1} + s_i| / 2` and
+    `w₂ = |s_{i-1} - s_{i-2}| + |s_{i-1} + s_{i-2}| / 2`. Missing secants at the ends are
+    linearly extrapolated (`s_0 = 2s_1 - s_2`, `s_{-1} = 2s_0 - s_1` and the mirror image on
+    the right), and `d_i = 0` when `w₁ = w₂ = 0` (the adjacent secants are then both 0).
+    These are exactly the slopes of `AkimaInterpolation(u, t; modified = true)`, including
+    its fallback to the mean of the adjacent secants when both weights are negligible
+    compared with the largest weight.
+ 2. **Sign pass.** `d_i` is set to `0` if its sign differs from the sign of an adjacent
+    secant (`s_{i-1}` or `s_i`; only one of them at the end points), or if an adjacent
+    secant is `0`. Local extrema of the data and flat segments therefore get zero slopes.
+ 3. **Square Fritsch–Carlson limiter.** For each segment `k` with `s_k ≠ 0`, processed
+    from left to right, let `α = d_k / s_k` and `β = d_{k+1} / s_k` (both `≥ 0` after
+    step 2). If `max(α, β) > 3`, both end slopes of the segment are multiplied by the
+    same factor `τ = 3 / max(α, β)`, i.e. `(α, β)` is projected radially onto the boundary
+    of the square `[0, 3]²`, keeping the ratio `α : β`. In floating point the larger
+    scaled slope is `3 s_k` up to rounding (within a few ulps), not exactly `3 s_k`. A
+    slope shared with the previous segment can only shrink (`τ ≤ 1`), so all segments end
+    up inside the square, up to that rounding.
+
+References:
+
+  - F. N. Fritsch and R. E. Carlson, "Monotone Piecewise Cubic Interpolation",
+    SIAM J. Numer. Anal. 17(2), 238–246 (1980), doi:10.1137/0717021.
+  - C. Moler, "Makima Piecewise Cubic Interpolation", [https://blogs.mathworks.com/cleve/2019/04/29/makima-piecewise-cubic-interpolation/](https://blogs.mathworks.com/cleve/2019/04/29/makima-piecewise-cubic-interpolation/).
+
+With 2 data points the interpolant is the straight line through them.
+
+# Arguments
+
+  - `u`: data points.
+  - `t`: time points.
+
+# Keywords
+
+  - `extrapolation`: The extrapolation type applied left and right of the data. Possible options
+    are `ExtrapolationType.None` (default), `ExtrapolationType.Constant`, `ExtrapolationType.Linear`
+    `ExtrapolationType.Extension`, `ExtrapolationType.Periodic` and `ExtrapolationType.Reflective`.
+  - `extrapolation_left`: The extrapolation type applied left of the data. See `extrapolation` for
+    the possible options. This keyword is ignored if `extrapolation != ExtrapolationType.None`.
+  - `extrapolation_right`: The extrapolation type applied right of the data. See `extrapolation` for
+    the possible options. This keyword is ignored if `extrapolation != ExtrapolationType.None`.
+  - `cache_parameters`: precompute parameters at initialization for faster interpolation computations. Note: if activated, `u` and `t` should not be modified. Defaults to `false`.
+  - `search_properties`: a pre-built `FindFirstFunctions.SearchProperties` for `t`,
+    overriding the detected properties (e.g. built with `is_uniform = true`).
+    Defaults to `nothing`.
+
+# Examples
+
+```julia
+using DataInterpolations
+
+u = [0.0, 0.0, 0.01, 10.0, 10.0, 10.0]
+t = [0.0, 1.0, 2.0, 2.05, 3.0, 4.0]
+A = MonotonicMakimaInterpolation(u, t)
+A(0.5) # 0.0, whereas makima undershoots to about -0.00047 here
+```
+"""
+function MonotonicMakimaInterpolation(u, t; kwargs...)
+    u, t = munge_data(u, t)
+    # Checked here (rather than in the delegated `CubicHermiteSpline` constructor) so the
+    # error names `MonotonicMakimaInterpolation` and fires before the slopes are computed.
+    check_no_duplicate_t(:MonotonicMakimaInterpolation, t)
+    check_min_length(:MonotonicMakimaInterpolation, 2, t)
+    du = du_monotonic_makima(u, t)
+    return CubicHermiteSpline(du, u, t; kwargs...)
+end
+
+"""
     QuinticHermiteSpline(ddu, du, u, t; extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None)
 
@@ -1866,7 +2130,7 @@ A(2.5)
 ```
 """
 struct QuinticHermiteSpline{
-        uType, tType, IType, duType, dduType, pType, T, propsType,
+        uType, tType, IType, duType, dduType, pCacheType, T, propsType,
     } <:
     AbstractInterpolation{T}
     ddu::dduType
@@ -1874,7 +2138,7 @@ struct QuinticHermiteSpline{
     u::uType
     t::tType
     I::IType
-    p::QuinticHermiteParameterCache{pType}
+    p::pCacheType
     extrapolation_left::ExtrapolationType.T
     extrapolation_right::ExtrapolationType.T
     iguesser::Guesser{tType}
@@ -1888,7 +2152,7 @@ struct QuinticHermiteSpline{
         kind = _resolve_strategy_kind(t, t_props)
         return new{
             typeof(u), typeof(t), typeof(I), typeof(du),
-            typeof(ddu), typeof(p.c₁), eltype(u), typeof(t_props),
+            typeof(ddu), typeof(p), eltype(u), typeof(t_props),
         }(
             ddu, du, u, t, I, p, extrapolation_left, extrapolation_right,
             Guesser(t), t_props, kind, cache_parameters
@@ -1896,7 +2160,7 @@ struct QuinticHermiteSpline{
     end
 end
 
-function QuinticHermiteSpline(
+Base.@constprop :aggressive function QuinticHermiteSpline(
         ddu, du, u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
@@ -1917,7 +2181,7 @@ function QuinticHermiteSpline(
         ddu, du, u, t, nothing, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return QuinticHermiteSpline(
         ddu, du, u, t, I, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -2327,7 +2591,7 @@ function SmoothArcLengthInterpolation(
         nothing, extrapolation_left, extrapolation_right,
         cache_parameters, t_props
     )
-    I = cumulative_integral(A, cache_parameters)
+    I = cumulative_integral(A, Val(cache_parameters))
     return SmoothArcLengthInterpolation(
         u, t, d, shape_itp, Δt_circle_segment, Δt_line_segment,
         center, radius, dir_1, dir_2, short_side_left,
