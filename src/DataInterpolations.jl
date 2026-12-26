@@ -362,6 +362,9 @@ export Curvefit
         A(0.5)
         derivative(A, 0.5)
         integral(A, 0.0, 1.0)
+        B = CubicSpline(u, t)
+        B(0.5)
+        show(IOBuffer(), MIME"text/plain"(), B)
     end
 end
 
