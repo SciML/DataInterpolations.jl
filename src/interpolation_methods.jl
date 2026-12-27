@@ -200,7 +200,7 @@ function _extrapolate_right(A::SmoothedConstantInterpolation, t)
         n = length(A.t)
         d = min(A.t[end] - A.t[end - 1], 2A.d_max) / 2
         if A.t[end] + d < t
-            _u_view(A.u, n)
+            _u_point(A.u, n)
         else
             c = (_u_view(A.u, n) - _u_view(A.u, n - 1)) / 2
             _u_view(A.u, n - 1) - c * (((t - A.t[end]) / d)^2 - 2 * ((t - A.t[end]) / d) - 1)
@@ -256,7 +256,7 @@ end
     else
         unsafe_trunc(Int, floor(f))
     end
-    α = f - idx0
+    α = (t - first(A.t)) / step(A.t) - idx0
     @inbounds u1 = A.u[idx0 + 1]
     @inbounds u2 = A.u[idx0 + 2]
     Δu = α * (u2 - u1)
@@ -338,7 +338,7 @@ function _linear_uniform_interpolate(
         return _linear_slope_interpolate(A, t, iguess)
     end
     A.iguesser.idx_prev[] = idx0 + 1
-    α = (t - t1) * props.inv_step
+    α = (t - t1) / (t2 - t1)
     @inbounds u1 = A.u[idx0 + 1]
     @inbounds u2 = A.u[idx0 + 2]
     Δu = α * (u2 - u1)
@@ -938,7 +938,7 @@ function _interpolate(A::SmoothedConstantInterpolation, t::Number, iguess)
     idx = get_idx(A, t, iguess)
     d_lower, d_upper, c_lower, c_upper = get_parameters(A, idx)
 
-    out = _u_view(A.u, idx)
+    out = _u_point(A.u, idx)
 
     if (t - A.t[idx]) < d_lower
         out = out - c_lower * ((t - A.t[idx]) / d_lower - 1)^2

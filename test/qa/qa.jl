@@ -5,7 +5,7 @@ using SciMLTesting, DataInterpolations, Test
 # weakdep here is what makes the checks below cover `ext/` and not just `src/`.
 # Zygote is a weakdep of DataInterpolations but triggers no extension, so loading it
 # would add nothing.
-using ChainRulesCore, Makie, Mooncake, Optim, SparseConnectivityTracer, Symbolics
+using ChainRulesCore, EnzymeCore, Makie, Mooncake, Optim, SparseConnectivityTracer, Symbolics
 
 # Names DataInterpolations owns and its own extensions use. ExplicitImports already
 # permits a package to use its own internals, but it decides "internal" via
@@ -15,9 +15,13 @@ using ChainRulesCore, Makie, Mooncake, Optim, SparseConnectivityTracer, Symbolic
 # allowed here instead.
 const DATAINTERPOLATIONS_INTERNALS = (
     :AbstractInterpolation, :CurvefitCache, :DerivativeNotFoundError,
-    :ExtrapolationError, :IntegralNotFoundError, :_interpolate, :check_min_length,
-    :check_no_duplicate_t, :derivative, :get_idx, :get_show, :integral, :munge_data,
-    :to_plottable, :warn_if_ill_conditioned,
+    :ExtrapolationError, :IntegralNotFoundError, :_bspline_knot_span,
+    :_bspline_linear_solve, :_check_munge_length, :_check_munge_sorted, :_interpolate,
+    :_munge_arrays, :_spline_solve, :bspline_collocation_factorization,
+    :bspline_collocation_solve,
+    :check_akima_tol, :check_min_length, :check_no_duplicate_t, :derivative,
+    :get_idx, :get_show, :integral, :munge_data, :to_plottable,
+    :warn_if_ill_conditioned,
 )
 
 run_qa(
@@ -44,6 +48,9 @@ run_qa(
         all_qualified_accesses_are_public = (;
             ignore = (
                 DATAINTERPOLATIONS_INTERNALS...,
+                # EnzymeCore's rule-registration interface and Core.kwcall.
+                :AugmentedReturn, :FwdConfigWidth, :RevConfigWidth, :augmented_primal,
+                :forward, :inactive, :kwcall, :needs_primal, :needs_shadow, :reverse,
                 # ForwardDiff.{Dual,derivative,value,partials} are not marked public
                 # in ForwardDiff, so the public-API check flags them; keep them
                 # allowed until ForwardDiff declares them public.
@@ -66,6 +73,10 @@ run_qa(
         all_explicit_imports_are_public = (;
             ignore = (
                 DATAINTERPOLATIONS_INTERNALS...,
+                # EnzymeCore's rule-authoring types and helpers; not public in EnzymeCore.
+                :Annotation, :BatchDuplicated, :BatchDuplicatedNoNeed,
+                :BatchMixedDuplicated, :Const, :Duplicated, :DuplicatedNoNeed,
+                :EnzymeRules, :MixedDuplicated, :make_zero, :make_zero!,
                 # Mooncake's rule-authoring interface (`@from_chainrules`,
                 # `@zero_adjoint` and the contexts they dispatch on); not public in
                 # Mooncake.
