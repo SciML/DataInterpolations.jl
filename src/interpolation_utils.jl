@@ -290,6 +290,9 @@ function quadratic_spline_params(t::AbstractVector, sc::AbstractVector)
     return k, A
 end
 
+_reverse_linear_samples(u::AbstractVector) = reverse(u)
+_reverse_linear_samples(u::AbstractArray) = reverse(u; dims = ndims(u))
+
 _descending_linear_knots(::AbstractUnitRange) = false
 
 function _descending_linear_knots(t)

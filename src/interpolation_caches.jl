@@ -89,7 +89,7 @@ Base.@constprop :aggressive function LinearInterpolation(
         extrapolation, extrapolation_left, extrapolation_right
     )
     if _descending_linear_knots(t)
-        u = reverse(u; dims = ndims(u))
+        u = _reverse_linear_samples(u)
         t = reverse(t)
         search_properties = nothing
     end
