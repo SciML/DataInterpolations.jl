@@ -6,6 +6,10 @@
 It is the method of interpolating between the data points using a linear polynomial. For any point, two data points one each side are chosen and connected with a line.
 Extrapolation extends the last linear polynomial on each side.
 
+Knots in descending order are stored in ascending order by reversing both `t`
+and its corresponding samples. Extrapolation sides and online updates use the
+ascending knot order. Search properties are recomputed when knots are reversed.
+
 `t` may contain repeated time points: a pair of equal knots encodes a jump (a
 discontinuity), e.g. `u = [1.0, 2.0, 1.0], t = [0.0, 1.0, 1.0]` ramps up to `2.0`
 on `(0, 1)` and steps down to `1.0` at `t = 1`. At a repeated knot the value is
@@ -84,6 +88,11 @@ Base.@constprop :aggressive function LinearInterpolation(
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
     )
+    if _descending_linear_knots(t)
+        u = reverse(u; dims = ndims(u))
+        t = reverse(t)
+        search_properties = nothing
+    end
     u, t = munge_data(u, t)
     check_min_length(LinearInterpolation, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))

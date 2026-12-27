@@ -290,6 +290,19 @@ function quadratic_spline_params(t::AbstractVector, sc::AbstractVector)
     return k, A
 end
 
+_descending_linear_knots(::AbstractUnitRange) = false
+
+function _descending_linear_knots(t)
+    return if Missing <: eltype(t)
+        knots = skipmissing(t)
+        issorted(knots; by = ForwardDiff.value, rev = true) &&
+            !issorted(knots; by = ForwardDiff.value)
+    else
+        !isempty(t) && isless(ForwardDiff.value(last(t)), ForwardDiff.value(first(t))) &&
+            issorted(t; by = ForwardDiff.value, rev = true)
+    end
+end
+
 # helper function for data manipulation
 function munge_data(
         u::AbstractVector, t::AbstractVector;

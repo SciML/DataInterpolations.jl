@@ -36,6 +36,42 @@ end
 @testset "Linear Interpolation" begin
     test_interpolation_type(LinearInterpolation)
 
+    @testset "Descending knots" begin
+        t = 2.0:-1.0:0.0
+        u = [4.0, 1.0, 0.0]
+        for cache_parameters in (false, true)
+            A = LinearInterpolation(u, t; cache_parameters)
+            @test A(0.5) == 0.5
+            @test A(1.5) == 2.5
+            @test DataInterpolations.derivative(A, 1.5) == 3.0
+            @test DataInterpolations.integral(A, 0.0, 2.0) == 3.0
+        end
+
+        A = LinearInterpolation(
+            u, collect(t);
+            extrapolation_left = ExtrapolationType.Extension,
+            extrapolation_right = ExtrapolationType.Constant
+        )
+        @test A(-1.0) == -1.0
+        @test A(3.0) == 4.0
+
+        props = FindFirstFunctions.SearchProperties(t)
+        @test LinearInterpolation(u, t; search_properties = props)(1.5) == 2.5
+
+        knots = collect(t)
+        A = LinearInterpolation(u, knots; cache_parameters = true)
+        push!(A, 9.0, 3.0)
+        @test A(2.5) == 6.5
+        @test knots == [2.0, 1.0, 0.0]
+        @test u == [4.0, 1.0, 0.0]
+
+        @test LinearInterpolation(hcat(u, 2u)', t)(1.5) == [2.5, 5.0]
+        @test LinearInterpolation(reshape(u, 1, 1, 3), t)(1.5) == fill(2.5, 1, 1)
+        @test LinearInterpolation([4.0, missing, 1.0, 0.0], [2.0, 1.5, 1.0, 0.0])(1.5) == 2.5
+        @test LinearInterpolation([4.0, 2.0, 1.0, 0.0], [2.0, 1.0, 1.0, 0.0])(1.0) == 2.0
+        @test_throws ArgumentError LinearInterpolation(u, [2.0, 0.0, 1.0])
+    end
+
     for t in (1.0:10.0, 1.0collect(1:10))
         u = 2.0collect(1:10)
         A = @inferred(
