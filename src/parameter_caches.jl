@@ -229,13 +229,18 @@ function quadratic_spline_parameters(u, t, k, c, idx)
         # shared scratch buffer so that evaluation is reentrant / thread-safe (#532).
         # `tᵢ₊` is always interior, so only the non-boundary branch of the Cox-de Boor
         # recursion is needed (cf. `spline_coefficients!`).
-        i = searchsortedlast(k, tᵢ₊)
-        w₁ = (k[i + 1] - tᵢ₊) / (k[i + 1] - k[i])
-        w₂ = (tᵢ₊ - k[i]) / (k[i + 1] - k[i])
-        N₁ = (k[i + 1] - tᵢ₊) / (k[i + 1] - k[i - 1]) * w₁
-        N₂ = (tᵢ₊ - k[i - 1]) / (k[i + 1] - k[i - 1]) * w₁ +
-            (k[i + 2] - tᵢ₊) / (k[i + 2] - k[i]) * w₂
-        N₃ = (tᵢ₊ - k[i]) / (k[i + 2] - k[i]) * w₂
+        # `k` is `[t[1], t[1], t[1], t[2], ..., t[n-2], t[n], t[n], t[n]]`, so the knot
+        # span containing the midpoint of segment `idx ∈ 1:(n-1)` is always `min(idx + 2, n)`.
+        i = min(idx + 2, length(t))
+        ki = k[i]
+        kip1 = k[i + 1]
+        w₁ = (kip1 - tᵢ₊) / (kip1 - ki)
+        w₂ = one(w₁) - w₁
+        a₁ = w₁ / (kip1 - k[i - 1])
+        a₂ = w₂ / (k[i + 2] - ki)
+        N₁ = (kip1 - tᵢ₊) * a₁
+        N₂ = (tᵢ₊ - k[i - 1]) * a₁ + (k[i + 2] - tᵢ₊) * a₂
+        N₃ = (tᵢ₊ - ki) * a₂
         # Seed the accumulator with `zero(_u_view(u, 1))` (as the buffer-based version did)
         # so `uᵢ₊` keeps the element type of `u` for vector/array-valued data.
         uᵢ₊ = zero(_u_view(u, 1))
