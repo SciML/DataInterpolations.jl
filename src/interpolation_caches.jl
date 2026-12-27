@@ -1128,7 +1128,10 @@ Second derivative on both ends are zero, which are also called "natural" boundar
     the possible options. This keyword is ignored if `extrapolation != ExtrapolationType.None`.
   - `extrapolation_right`: The extrapolation type applied right of the data. See `extrapolation` for
     the possible options. This keyword is ignored if `extrapolation != ExtrapolationType.None`.
-  - `cache_parameters`: precompute parameters at initialization for faster interpolation computations. Note: if activated, `u` and `t` should not be modified. Defaults to `false`.
+  - `cache_parameters`: precompute additional interpolation coefficients and cumulative integrals
+    at initialization for faster evaluation. Defaults to `false`. The spline's second derivatives
+    at the knots are computed at construction for either setting. Construct a new `CubicSpline`
+    after changing `u` or `t` to obtain correct evaluations and integrals.
   - `search_properties`: a pre-built `FindFirstFunctions.SearchProperties` for `t`, used
     to skip the construction-time knot probe or override its result (e.g. built with
     `is_uniform = true`). Defaults to `nothing`, which probes `t` automatically.

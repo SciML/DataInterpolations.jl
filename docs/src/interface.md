@@ -37,6 +37,10 @@ A2(300.0)
 
 The keyword `cache_parameters = true` can be passed to precalculate parameters at initialization, making evaluations cheaper to compute. This is not compatible with modifying `u` and `t`. The default `cache_parameters = false` does however not prevent allocation in every interpolation constructor call.
 
+`CubicSpline` always computes the second derivatives at the knots during construction, including
+with the default `cache_parameters = false`. If you change `u` or `t`, construct a new spline before
+evaluating or integrating the modified data.
+
 ### In-place Evaluation (Allocation-free)
 
 When performance is critical, such as in ODE solvers or tight loops, you can use the in-place variant to avoid memory allocations. This is particularly useful when you need to interpolate at many points repeatedly.
