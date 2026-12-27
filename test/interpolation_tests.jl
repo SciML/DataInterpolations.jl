@@ -2904,6 +2904,30 @@ end
     @test_nowarn mmi = MonotonicMakimaInterpolation(x, t)
     @test_nowarn bsi = BSplineInterpolation(x, t, 3, :Average)
     @test_nowarn qs = QuadraticSpline(x, t)
+    cs_sym = CubicSpline(x, t)
+    qs_sym = QuadraticSpline(x, t)
+    cs_num = CubicSpline(xvals, t)
+    qs_num = QuadraticSpline(xvals, t)
+    @test isapprox(
+        Symbolics.value(Symbolics.substitute(cs_sym(0.425), Dict(x => xvals))),
+        cs_num(0.425); rtol = 1.0e-10
+    )
+    @test isapprox(
+        Symbolics.value(
+            Symbolics.substitute(DataInterpolations.derivative(cs_sym, 0.425), Dict(x => xvals))
+        ),
+        DataInterpolations.derivative(cs_num, 0.425); rtol = 1.0e-10
+    )
+    @test isapprox(
+        Symbolics.value(Symbolics.substitute(qs_sym(0.425), Dict(x => xvals))),
+        qs_num(0.425); rtol = 1.0e-10
+    )
+    @test isapprox(
+        Symbolics.value(
+            Symbolics.substitute(DataInterpolations.derivative(qs_sym, 0.425), Dict(x => xvals))
+        ),
+        DataInterpolations.derivative(qs_num, 0.425); rtol = 1.0e-10
+    )
     # `SmoothArcLengthInterpolation` fits circle/line segments, which requires branching on
     # the concrete shape of the data (not just its sign) and can't be resolved symbolically.
     @variables xm[1:2, 1:10]
