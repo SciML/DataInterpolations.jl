@@ -66,7 +66,7 @@ true
 """
 abstract type AbstractInterpolation{T} end
 
-using LinearAlgebra: LinearAlgebra, Tridiagonal, dot, factorize, lu, norm, normalize!, opnorm
+using LinearAlgebra: LinearAlgebra, Tridiagonal, dot, lu, norm, normalize!, opnorm
 using RecipesBase: RecipesBase, @recipe, @series
 using PrettyTables: pretty_table
 using ForwardDiff: ForwardDiff

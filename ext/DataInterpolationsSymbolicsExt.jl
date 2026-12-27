@@ -1,8 +1,15 @@
 module DataInterpolationsSymbolicsExt
 
 using DataInterpolations: AbstractInterpolation
-import DataInterpolations: derivative
-using Symbolics: SymbolicUtils, @register_derivative, @register_symbolic
+import DataInterpolations: _spline_solve, derivative
+using LinearAlgebra: factorize
+using Symbolics: Num, SymbolicUtils, @register_derivative, @register_symbolic
+
+const _SymbolicScalar = Union{Num, SymbolicUtils.BasicSymbolic}
+
+function _spline_solve(A::AbstractMatrix, b::AbstractVecOrMat{<:_SymbolicScalar})
+    return eltype(A) <: _SymbolicScalar ? (A \ b) : (factorize(A) \ b)
+end
 
 @register_symbolic (interp::AbstractInterpolation)(t)
 Base.nameof(interp::AbstractInterpolation) = :Interpolation
