@@ -2933,3 +2933,29 @@ end
     @variables xm[1:2, 1:10]
     @test_throws Exception SmoothArcLengthInterpolation(collect(xm); m = 2)
 end
+
+@testset "Symbolic interpolation output shape" begin
+    # A vector- or array-valued interpolation called at symbolic time must keep the
+    # output shape of the numeric result so that its components can be indexed (#666).
+    @variables τ
+
+    interp = LinearInterpolation([1 2; 3 4; 5 6]', [0, 1, 2])
+    sym = interp(τ)
+    @test sym isa AbstractArray
+    @test size(sym) == output_size(interp) == (2,)
+    @test sym[2] isa Symbolics.Num
+    f, _ = Symbolics.build_function(sym, τ; expression = Val{false})
+    @test f(0.5) == interp(0.5) == [2.0, 3.0]
+    f_component = Symbolics.build_function(sym[2], τ; expression = Val{false})
+    @test f_component(0.5) == interp(0.5)[2] == 3.0
+
+    tensor_interp = LinearInterpolation(reshape(collect(1.0:12.0), 2, 2, 3), [0.0, 1.0, 2.0])
+    tensor_sym = tensor_interp(τ)
+    @test size(tensor_sym) == output_size(tensor_interp) == (2, 2)
+    @test tensor_sym[1, 2] isa Symbolics.Num
+    f_tensor, _ = Symbolics.build_function(tensor_sym, τ; expression = Val{false})
+    @test f_tensor(0.5) == tensor_interp(0.5)
+
+    scalar_interp = LinearInterpolation([1.0, 2.0], [0.0, 1.0])
+    @test scalar_interp(τ) isa Symbolics.Num
+end
