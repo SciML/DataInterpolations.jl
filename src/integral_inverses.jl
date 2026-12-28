@@ -130,7 +130,7 @@ function invert_integral(
     )
     !invertible_integral(A) && throw(IntegralNotInvertibleError())
     t_I = get_I(A)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t_I))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t_I)
     return LinearInterpolationIntInv(
         A.t, t_I, A, extrapolation_left, extrapolation_right, t_props
     )
@@ -205,7 +205,7 @@ function invert_integral(
     )
     !invertible_integral(A) && throw(IntegralNotInvertibleError())
     t_I = get_I(A)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t_I))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t_I)
     return ConstantInterpolationIntInv(
         A.t, t_I, A, extrapolation_left, extrapolation_right, t_props
     )
