@@ -68,7 +68,7 @@ abstract type AbstractInterpolation{T} end
 
 using LinearAlgebra: LinearAlgebra, Tridiagonal, dot, lu, norm, normalize!, opnorm
 using RecipesBase: RecipesBase, @recipe, @series
-using PrettyTables: PrettyTables, pretty_table
+using PrettyTables: pretty_table
 using ForwardDiff: ForwardDiff
 using EnumX: EnumX, @enumx
 using StaticArrays: SVector, StaticArray, Size, similar_type
