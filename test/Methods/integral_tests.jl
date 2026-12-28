@@ -206,6 +206,11 @@ end
     test_integral(
         QuadraticSpline; args = [u, t], name = "Quadratic Spline (Vector) with random points"
     )
+    u = [0.0, 1.0, 3.0, 2.0, 4.0, 1.0, 2.5]
+    t = [0.0, 0.3, 1.0, 1.4, 3.0, 3.2, 4.5]
+    test_integral(
+        QuadraticSpline; args = [u, t], name = "Quadratic Spline (Vector) with non-uniform points"
+    )
 end
 
 @testset "CubicSpline" begin

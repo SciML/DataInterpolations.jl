@@ -68,7 +68,7 @@ abstract type AbstractInterpolation{T} end
 
 using LinearAlgebra: LinearAlgebra, Tridiagonal, dot, lu, norm, normalize!, opnorm
 using RecipesBase: RecipesBase, @recipe, @series
-using PrettyTables: PrettyTables, pretty_table
+using PrettyTables: pretty_table
 using ForwardDiff: ForwardDiff
 using EnumX: EnumX, @enumx
 using StaticArrays: SVector, StaticArray, Size, similar_type
@@ -248,7 +248,8 @@ _output_size(u::AbstractArray) = Base.front(size(u))
 export LinearInterpolation, QuadraticInterpolation, LagrangeInterpolation,
     AkimaInterpolation, ConstantInterpolation, SmoothedConstantInterpolation,
     QuadraticSpline, CubicSpline, BSplineInterpolation, BSplineApprox,
-    CubicHermiteSpline, PCHIPInterpolation, QuinticHermiteSpline,
+    CubicHermiteSpline, PCHIPInterpolation, MonotonicMakimaInterpolation,
+    QuinticHermiteSpline,
     SmoothArcLengthInterpolation, LinearInterpolationIntInv,
     ConstantInterpolationIntInv, ExtrapolationType
 export output_dim, output_size

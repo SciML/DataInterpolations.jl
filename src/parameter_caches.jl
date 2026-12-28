@@ -229,13 +229,18 @@ function quadratic_spline_parameters(u, t, k, c, idx)
         # shared scratch buffer so that evaluation is reentrant / thread-safe (#532).
         # `tᵢ₊` is always interior, so only the non-boundary branch of the Cox-de Boor
         # recursion is needed (cf. `spline_coefficients!`).
-        i = searchsortedlast(k, tᵢ₊)
-        w₁ = (k[i + 1] - tᵢ₊) / (k[i + 1] - k[i])
-        w₂ = (tᵢ₊ - k[i]) / (k[i + 1] - k[i])
-        N₁ = (k[i + 1] - tᵢ₊) / (k[i + 1] - k[i - 1]) * w₁
-        N₂ = (tᵢ₊ - k[i - 1]) / (k[i + 1] - k[i - 1]) * w₁ +
-            (k[i + 2] - tᵢ₊) / (k[i + 2] - k[i]) * w₂
-        N₃ = (tᵢ₊ - k[i]) / (k[i + 2] - k[i]) * w₂
+        # `k` is `[t[1], t[1], t[1], t[2], ..., t[n-2], t[n], t[n], t[n]]`, so the knot
+        # span containing the midpoint of segment `idx ∈ 1:(n-1)` is always `min(idx + 2, n)`.
+        i = min(idx + 2, length(t))
+        ki = k[i]
+        kip1 = k[i + 1]
+        w₁ = (kip1 - tᵢ₊) / (kip1 - ki)
+        w₂ = one(w₁) - w₁
+        a₁ = w₁ / (kip1 - k[i - 1])
+        a₂ = w₂ / (k[i + 2] - ki)
+        N₁ = (kip1 - tᵢ₊) * a₁
+        N₂ = (tᵢ₊ - k[i - 1]) * a₁ + (k[i + 2] - tᵢ₊) * a₂
+        N₃ = (tᵢ₊ - ki) * a₂
         # Seed the accumulator with `zero(_u_view(u, 1))` (as the buffer-based version did)
         # so `uᵢ₊` keeps the element type of `u` for vector/array-valued data.
         uᵢ₊ = zero(_u_view(u, 1))
@@ -304,14 +309,36 @@ Base.@constprop :aggressive function CubicHermiteParameterCache(du, u, t, cache_
     end
 end
 
+# Promote fixed-width integers before subtracting: promotion by the later division
+# is too late to prevent signed overflow or unsigned wraparound.
+_wide_diff(b, a) = b - a
+@inline function _wide_diff(
+        b::Union{Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128},
+        a::Union{Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128}
+    )
+    # Preserve native arithmetic for the widest integers; widening them creates BigInt.
+    (sizeof(b) == 16 || sizeof(a) == 16) && return b - a
+    return signed(widen(b)) - signed(widen(a))
+end
+_wide_diff(b::AbstractArray, a::AbstractArray) = _wide_diff.(b, a)
+
+# Keep native Int64 subtraction in the evaluation hot path, as on master.
+# Narrow and unsigned data still need widening before their differences.
+_hermite_diff(b, a) = _wide_diff(b, a)
+_hermite_diff(b::Int64, a::Int64) = b - a
+_hermite_diff(b::AbstractArray, a::AbstractArray) = _hermite_diff.(b, a)
+
 function cubic_hermite_spline_parameters(du, u, t, idx)
-    Δt = t[idx + 1] - t[idx]
+    Δt = _hermite_diff(t[idx + 1], t[idx])
     u₀ = _u_view(u, idx)
     u₁ = _u_view(u, idx + 1)
     du₀ = _u_view(du, idx)
     du₁ = _u_view(du, idx + 1)
-    c₁ = (u₁ - u₀ - du₀ * Δt) / Δt^2
-    c₂ = (du₁ - du₀ - 2c₁ * Δt) / Δt^2
+    δu = _hermite_diff(u₁, u₀) - du₀ * Δt
+    # Promote the square as division would, retaining Rational/Float32 data types.
+    Δt² = Δt isa Integer ? (Δt * (one(eltype(δu)) / one(Δt)))^2 : Δt^2
+    c₁ = δu / Δt²
+    c₂ = (_hermite_diff(du₁, du₀) - 2c₁ * Δt) / Δt²
     return c₁, c₂
 end
 
