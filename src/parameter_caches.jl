@@ -112,7 +112,15 @@ Base.@constprop :aggressive function SmoothedConstantParameterCache(
         end
         SmoothedConstantParameterCache(d, c)
     else
-        SmoothedConstantParameterCache(_empty_cache(t, eltype(t)), _empty_cache(t, eltype(u)))
+        d_sample = d_max isa Number ? d_max : first(d_max)
+        extrap_l = extrapolation_left isa ExtrapolationType.T ? extrapolation_left :
+            first(extrapolation_left)
+        extrap_r = extrapolation_right isa ExtrapolationType.T ? extrapolation_right :
+            first(extrapolation_right)
+        d, c = smoothed_constant_interpolation_parameters(
+            u, t, d_sample, 1, extrap_l, extrap_r
+        )
+        SmoothedConstantParameterCache(_empty_cache(t, typeof(d)), _empty_cache(t, typeof(c)))
     end
 end
 

@@ -71,62 +71,65 @@ end
 # essentially never occur.
 const BSPLINE_STACK_MAXLEN = 16
 
-@inline function _static_setindex(N::SVector{L, T}, x, idx) where {L, T}
-    return SVector{L, T}(ntuple(j -> ifelse(j == idx, convert(T, x), N[j]), Val(L)))
-end
-
 # Returns `(vals, offset, m)`: `vals[l]` is the basis weight of control point
 # `offset + l` for `l in 1:m`. `ncp` is the number of control points (needed only to
 # place the single nonzero weight at the right boundary). Mirrors the locator and
 # recurrence of `spline_coefficients!`, but writes into a local window indexed `1:m`
 # instead of absolute knot indices.
-@inline function bspline_nonzero_coefficients(d::Integer, k, u::T, ncp::Integer) where {T}
-    # The recurrence divides knot differences, which can produce non-integer
-    # values even when `u` and `k` are integer-valued, so the scratch buffer's
-    # element type must be the promotion of `T` and `eltype(k)`, not `T` alone.
-    T2 = promote_type(T, eltype(k))
-    N = zero(SVector{BSPLINE_STACK_MAXLEN, T2})
-    if u == k[1]
-        N = _static_setindex(N, one(T2), 1)
-        return N, 0, 1
-    elseif u == k[end]
-        N = _static_setindex(N, one(T2), 1)
-        return N, ncp - 1, 1
-    end
+function _bspline_knot_span(k, u)
     i = searchsortedlast(k, u)
     # For out-of-range points, extend the boundary polynomial span (mirrors
     # the locator in `spline_coefficients!`).
     if i == 0
         # u < k[1]: use first span
-        i = findfirst(j -> k[j + 1] > k[1], 1:(length(k) - 1))::Int
+        for j in 1:(length(k) - 1)
+            if k[j + 1] > k[1]
+                return j
+            end
+        end
+        error("BSpline knot vector must not be constant.")
     elseif i == length(k)
         # u > k[end]: use last span
-        i = findlast(j -> k[j] < k[end], 1:length(k))::Int
+        for j in length(k):-1:1
+            if k[j] < k[end]
+                return j
+            end
+        end
+        error("BSpline knot vector must not be constant.")
     end
+    return i
+end
+
+@noinline function bspline_nonzero_coefficients(d::Integer, k, u::T, ncp::Integer) where {T}
+    # The recurrence divides knot differences, which can produce non-integer
+    # values even when `u` and `k` are integer-valued, so the scratch buffer's
+    # element type must be the promotion of `T` and `eltype(k)`, not `T` alone.
+    T2 = promote_type(T, eltype(k))
+    N = zeros(MVector{BSPLINE_STACK_MAXLEN, T2})
+    if u == k[1]
+        @inbounds N[1] = one(T2)
+        return SVector(N), 0, 1
+    elseif u == k[end]
+        @inbounds N[1] = one(T2)
+        return SVector(N), ncp - 1, 1
+    end
+    i = _bspline_knot_span(k, u)
     # Local index of global knot index `g` is `g + off` (so `i - d → 1`, `i → d + 1`).
     off = d + 1 - i
-    N = _static_setindex(N, one(T2), i + off)
     @inbounds begin
+        N[i + off] = one(T2)
         for deg in 1:d
-            N = _static_setindex(
-                N,
-                (k[i + 1] - u) / (k[i + 1] - k[i - deg + 1]) *
-                    N[i - deg + 1 + off],
-                i - deg + off,
-            )
+            N[i - deg + off] = (k[i + 1] - u) / (k[i + 1] - k[i - deg + 1]) *
+                N[i - deg + 1 + off]
             for j in (i - deg + 1):(i - 1)
-                N = _static_setindex(
-                    N,
-                    (u - k[j]) / (k[j + deg] - k[j]) * N[j + off] +
-                        (k[j + deg + 1] - u) / (k[j + deg + 1] - k[j + 1]) *
-                        N[j + 1 + off],
-                    j + off,
-                )
+                N[j + off] = (u - k[j]) / (k[j + deg] - k[j]) * N[j + off] +
+                    (k[j + deg + 1] - u) / (k[j + deg + 1] - k[j + 1]) *
+                    N[j + 1 + off]
             end
-            N = _static_setindex(N, (u - k[i]) / (k[i + deg] - k[i]) * N[i + off], i + off)
+            N[i + off] = (u - k[i]) / (k[i + deg] - k[i]) * N[i + off]
         end
     end
-    return N, i - d - 1, d + 1
+    return SVector(N), i - d - 1, d + 1
 end
 
 # Hager's estimate of `‖inv(A)‖₁` from an existing factorization: a handful of solves
@@ -164,6 +167,13 @@ function bspline_collocation_factorization(sc, n, d, knotVecType)
     warn_if_ill_conditioned(F, sc, n, d, knotVecType)
     return F
 end
+
+function bspline_collocation_solve(sc, rhs, n, d, knotVecType)
+    F = bspline_collocation_factorization(sc, n, d, knotVecType)
+    return F \ rhs
+end
+
+_bspline_linear_solve(A, B) = A \ B
 
 # Only degree 3 and up: the drift peaks at `(d - 1)/2` knot spans, so it first crosses
 # the half-span stability threshold at `d = 3`. Degrees 1 and 2 are sound with
@@ -290,27 +300,46 @@ function quadratic_spline_params(t::AbstractVector, sc::AbstractVector)
     return k, A
 end
 
+Base.@noinline function _check_munge_length(nt::Integer, nu::Integer)
+    nt == nu || throw(ArgumentError("`u`, `t` length mismatch: length(t) ≠ length(u)"))
+    return nothing
+end
+
+Base.@noinline function _check_munge_sorted(u, check_sorted, sorted_arg_name)
+    if !issorted(check_sorted; by = ForwardDiff.value)
+        # there is likely an user error
+        msg = "The $(sorted_arg_name[1]) argument (`$(sorted_arg_name[2])`), which is used for the interpolation domain, is not sorted."
+        if issorted(u)
+            msg *= "\nIt looks like the arguments `u` and `$(sorted_arg_name[2])` were inversed, make sure you used the arguments in the correct order."
+        end
+        throw(ArgumentError(msg))
+    end
+    return nothing
+end
+
+Base.@noinline function _check_munge_sorted(t)
+    if !issorted(t; by = ForwardDiff.value)
+        throw(
+            ArgumentError(
+                "The second argument (`t`), which is used for the interpolation domain, is not sorted."
+            )
+        )
+    end
+    return nothing
+end
+
 # helper function for data manipulation
-function munge_data(
+@inline function munge_data(
         u::AbstractVector, t::AbstractVector;
         check_sorted = t, sorted_arg_name = ("second", "t")
     )
-    length(t) == length(u) ||
-        throw(ArgumentError("`u`, `t` length mismatch: length(t) ≠ length(u)"))
+    _check_munge_length(length(t), length(u))
 
     Tu = nonmissingtype(eltype(u))
     Tt = nonmissingtype(eltype(t))
 
     if Tu === eltype(u) && Tt === eltype(t)
-        if !issorted(check_sorted; by = ForwardDiff.value)
-            # there is likely an user error
-            msg = "The $(sorted_arg_name[1]) argument (`$(sorted_arg_name[2])`), which is used for the interpolation domain, is not sorted."
-            if issorted(u)
-                msg *= "\nIt looks like the arguments `u` and `$(sorted_arg_name[2])` were inversed, make sure you used the arguments in the correct order."
-            end
-            throw(ArgumentError(msg))
-        end
-
+        _check_munge_sorted(u, check_sorted, sorted_arg_name)
         return u, t
     end
 
@@ -321,20 +350,14 @@ function munge_data(
     return u, t
 end
 
-function munge_data(U::AbstractMatrix, t::AbstractVector)
+@inline function munge_data(U::AbstractMatrix, t::AbstractVector)
     length(t) == size(U, 2) ||
         throw(ArgumentError("`u`, `t` length mismatch: length(t) ≠ size(U, 2)"))
 
     TU = nonmissingtype(eltype(U))
     Tt = nonmissingtype(eltype(t))
     if TU === eltype(U) && Tt === eltype(t)
-        if !issorted(t; by = ForwardDiff.value)
-            throw(
-                ArgumentError(
-                    "The second argument (`t`), which is used for the interpolation domain, is not sorted."
-                )
-            )
-        end
+        _check_munge_sorted(t)
         return U, t
     end
 
@@ -347,20 +370,14 @@ function munge_data(U::AbstractMatrix, t::AbstractVector)
     return U, t
 end
 
-function munge_data(U::AbstractArray{T, N}, t) where {T, N}
+@inline function munge_data(U::AbstractArray{T, N}, t) where {T, N}
     length(t) == size(U, N) ||
         throw(ArgumentError("`u`, `t` length mismatch: length(t) ≠ size(U, N)"))
 
     TU = nonmissingtype(eltype(U))
     Tt = nonmissingtype(eltype(t))
     if TU === eltype(U) && Tt === eltype(t)
-        if !issorted(t; by = ForwardDiff.value)
-            throw(
-                ArgumentError(
-                    "The second argument (`t`), which is used for the interpolation domain, is not sorted."
-                )
-            )
-        end
+        _check_munge_sorted(t)
         return U, t
     end
 
@@ -371,6 +388,21 @@ function munge_data(U::AbstractArray{T, N}, t) where {T, N}
     t = convert(AbstractVector{Tt}, t[non_missing_mask])
 
     return U, t
+end
+
+@inline _munge_arrays(a, b) = (a, b)
+@inline _munge_arrays(a, b, c) = (a, b, c)
+
+@inline function munge_data(du, u, t)
+    u, t = munge_data(u, t)
+    du, u = _munge_arrays(du, u)
+    return du, u, t
+end
+
+@inline function munge_data(ddu, du, u, t)
+    u, t = munge_data(u, t)
+    ddu, du, u = _munge_arrays(ddu, du, u)
+    return ddu, du, u, t
 end
 
 # Resolve the search `StrategyKind` once at construction; stored as the
@@ -427,7 +459,8 @@ end
 end
 
 @inline function cumulative_integral(A::AbstractInterpolation, cache_parameters::Bool)
-    return cumulative_integral(A, Val(cache_parameters))
+    return cache_parameters ? cumulative_integral(A, Val(true)) :
+        cumulative_integral(A, Val(false))
 end
 
 cumulative_integral(::AbstractInterpolation, ::Val) = nothing
@@ -461,14 +494,13 @@ end
 _filled_cumulative_integral(::AbstractArray, A) = _generator_cumulative_integral(A)
 
 # Accumulate with a single generator `cumsum` (no temporary buffer).
+# Indexing `t` directly avoids slicing `StepRangeLen` via `TwicePrecision`.
 function _generator_cumulative_integral(A)
+    t = A.t
+    firstidx = firstindex(t)
     return cumsum(
-        _integral(A, idx, t1, t2)
-            for (idx, t1, t2) in
-            zip(
-                1:(length(A.t) - 1), @view(A.t[begin:(end - 1)]),
-                @view(A.t[(begin + 1):end])
-            )
+        _integral(A, idx, t[firstidx + idx - 1], t[firstidx + idx])
+            for idx in 1:(length(t) - 1)
     )
 end
 
@@ -648,10 +680,18 @@ function du_monotonic_makima(u::AbstractVector{<:Number}, t)
             nonzero = s != 0
             dmax = max(abs(du[k]), abs(du[k + 1]))
             limit = nonzero & (dmax > 3 * abs(s))
-            dmax_safe = ifelse(limit, dmax, oneunit(dmax))
-            τ = ifelse(limit, 3 * abs(s) / dmax_safe, one(s / dmax_safe))
-            du[k] *= τ
-            du[k + 1] *= τ
+            if limit isa Bool
+                if limit
+                    τ = 3 * abs(s) / dmax
+                    du[k] *= τ
+                    du[k + 1] *= τ
+                end
+            else
+                dmax_safe = ifelse(limit, dmax, oneunit(dmax))
+                τ = ifelse(limit, 3 * abs(s) / dmax_safe, one(s / dmax_safe))
+                du[k] *= τ
+                du[k + 1] *= τ
+            end
         end
     end
     return du

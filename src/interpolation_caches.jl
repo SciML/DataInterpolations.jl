@@ -92,7 +92,7 @@ Base.@constprop :aggressive function LinearInterpolation(
         u, t, nothing, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return LinearInterpolation(
         u, t, I, p, extrapolation_left, extrapolation_right,
         cache_parameters, t_props
@@ -187,7 +187,7 @@ Base.@constprop :aggressive function QuadraticInterpolation(
         u, t, nothing, p, mode, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return QuadraticInterpolation(
         u, t, I, p, mode, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -621,7 +621,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
         u, t, nothing, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return AkimaInterpolation(
         u, t, I, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -670,7 +670,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
         u, t, nothing, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return AkimaInterpolation(
         u, t, I, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -719,7 +719,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
         u, t, nothing, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return AkimaInterpolation(
         u, t, I, b, c, d, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -809,7 +809,7 @@ Base.@constprop :aggressive function ConstantInterpolation(
         u, t, nothing, dir, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return ConstantInterpolation(
         u, t, I, dir, extrapolation_left, extrapolation_right,
         cache_parameters, t_props
@@ -907,7 +907,7 @@ Base.@constprop :aggressive function SmoothedConstantInterpolation(
         u, t, nothing, p, d_max, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return SmoothedConstantInterpolation(
         u, t, I, p, d_max, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1023,7 +1023,7 @@ Base.@constprop :aggressive function QuadraticSpline(
         u, t, nothing, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return QuadraticSpline(
         u, t, I, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1065,7 +1065,7 @@ Base.@constprop :aggressive function QuadraticSpline(
         u, t, nothing, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return QuadraticSpline(
         u, t, I, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1100,7 +1100,7 @@ Base.@constprop :aggressive function QuadraticSpline(
         u, t, nothing, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return QuadraticSpline(
         u, t, I, p, k, c, sc, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1227,7 +1227,7 @@ Base.@constprop :aggressive function CubicSpline(
         u, t, nothing, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return CubicSpline(
         u, t, I, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1274,7 +1274,7 @@ Base.@constprop :aggressive function CubicSpline(
         u, t, nothing, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return CubicSpline(
         u, t, I, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1312,7 +1312,7 @@ Base.@constprop :aggressive function CubicSpline(
         u, t, nothing, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return CubicSpline(
         u, t, I, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -1450,9 +1450,8 @@ function BSplineInterpolation(
     # control points
     sc = zeros(eltype(t), n, n)
     spline_coefficients!(sc, d, k, t)
-    F = bspline_collocation_factorization(sc, n, d, knotVecType)
     # `reshape`, not `u[:, :]`: the latter needs cartesian indexing, unsupported by Symbolics.Arr.
-    c = vec(F \ reshape(u, :, 1))
+    c = vec(bspline_collocation_solve(sc, reshape(u, :, 1), n, d, knotVecType))
     sc = zeros(eltype(t), n)
     return BSplineInterpolation(
         u, t, d, k, c, sc, knotVecType,
@@ -1499,7 +1498,7 @@ function BSplineInterpolation(
     # control points
     sc = zeros(eltype(t), n, n)
     spline_coefficients!(sc, d, k, t)
-    c = (sc \ reduce(hcat, u)')'
+    c = _bspline_linear_solve(sc, reduce(hcat, u)')'
     c = collect(eachcol(c))
     sc = zeros(eltype(t), n)
     return BSplineInterpolation(
@@ -1549,8 +1548,9 @@ function BSplineInterpolation(
     # control points
     sc = zeros(eltype(t), n, n)
     spline_coefficients!(sc, d, k, t)
-    F = bspline_collocation_factorization(sc, n, d, knotVecType)
-    c = (F \ reshape(u, prod(size(u)[1:(end - 1)]), :)')'
+    c = bspline_collocation_solve(
+        sc, reshape(u, prod(size(u)[1:(end - 1)]), :)', n, d, knotVecType
+    )'
     c = reshape(c, size(u)...)
     sc = zeros(eltype(t), n)
     return BSplineInterpolation(
@@ -1709,7 +1709,7 @@ function BSplineApprox(
     end
     sc = sc[2:(end - 1), 2:(h - 1)]
     M = transpose(sc) * sc
-    P = M \ Q
+    P = _bspline_linear_solve(M, Q)
     c[2:(end - 1)] .= vec(P)
     sc = zeros(eltype(t), h)
     return BSplineApprox(
@@ -1780,7 +1780,7 @@ function BSplineApprox(
     end
     sc = sc[2:(end - 1), 2:(h - 1)]
     M = transpose(sc) * sc
-    P = (M \ Q')'
+    P = _bspline_linear_solve(M, Q')'
     c[:, 2:(end - 1)] = P
     c = collect(eachcol(c))
     sc = zeros(eltype(t), h)
@@ -1857,7 +1857,7 @@ function BSplineApprox(
     sc = sc[2:(end - 1), 2:(h - 1)]
     M = transpose(sc) * sc
     Q = reshape(Q, prod(size(u)[1:(end - 1)]), :)
-    P = (M \ Q')'
+    P = _bspline_linear_solve(M, Q')'
     P = reshape(P, size(u)[1:(end - 1)]..., :)
     c[ax_u..., 2:(end - 1)] = P
     sc = zeros(eltype(t), h)
@@ -1943,7 +1943,7 @@ Base.@constprop :aggressive function CubicHermiteSpline(
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
     )
-    u, t = munge_data(u, t)
+    du, u, t = munge_data(du, u, t)
     check_no_duplicate_t(CubicHermiteSpline, t)
     check_min_length(CubicHermiteSpline, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
@@ -1952,7 +1952,7 @@ Base.@constprop :aggressive function CubicHermiteSpline(
         du, u, t, nothing, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return CubicHermiteSpline(
         du, u, t, I, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -2174,7 +2174,7 @@ Base.@constprop :aggressive function QuinticHermiteSpline(
         extrapolation_right = munge_extrapolation(
         extrapolation, extrapolation_left, extrapolation_right
     )
-    u, t = munge_data(u, t)
+    ddu, du, u, t = munge_data(ddu, du, u, t)
     check_no_duplicate_t(QuinticHermiteSpline, t)
     check_min_length(QuinticHermiteSpline, t)
     t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
@@ -2183,7 +2183,7 @@ Base.@constprop :aggressive function QuinticHermiteSpline(
         ddu, du, u, t, nothing, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return QuinticHermiteSpline(
         ddu, du, u, t, I, p, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -2593,7 +2593,7 @@ function SmoothArcLengthInterpolation(
         nothing, extrapolation_left, extrapolation_right,
         cache_parameters, t_props
     )
-    I = cumulative_integral(A, Val(cache_parameters))
+    I = cumulative_integral(A, cache_parameters)
     return SmoothArcLengthInterpolation(
         u, t, d, shape_itp, Δt_circle_segment, Δt_line_segment,
         center, radius, dir_1, dir_2, short_side_left,
