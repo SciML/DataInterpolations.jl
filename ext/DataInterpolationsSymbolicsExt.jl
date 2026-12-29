@@ -20,7 +20,7 @@ Base.nameof(interp::AbstractInterpolation) = :Interpolation
 function SymbolicUtils.promote_symtype(interp::AbstractInterpolation, t::Type)
     d = output_dim(interp)
     d == 0 && return Real
-    return Array{t, d}
+    return Array{Real, d}
 end
 function SymbolicUtils.promote_shape(interp::AbstractInterpolation, args::SymbolicUtils.ShapeT...)
     @nospecialize args
@@ -30,10 +30,22 @@ function SymbolicUtils.promote_shape(interp::AbstractInterpolation, args::Symbol
 end
 
 function (interp::AbstractInterpolation)(x::SymbolicUtils.BasicSymbolic{T}) where {T}
+    @assert !SymbolicUtils.is_array_shape(SymbolicUtils.shape(x))
     return Symbolics.term(interp, x; vartype = T)
 end
 function (interp::AbstractInterpolation)(x::Num)
-    return Symbolics.wrap(interp(SymbolicUtils.unwrap(x)))
+    result = Symbolics.wrap(interp(SymbolicUtils.unwrap(x)))
+    if result isa Symbolics.Arr
+        # `Differential` differentiates an `array_literal` elementwise but
+        # rejects a single array-shaped term. Scalarizing into an array of
+        # component terms keeps symbolic differentiation and code generation
+        # working for array-valued interpolations.
+        return _array_from_components(Symbolics.scalarize(result))
+    end
+    return result
+end
+function _array_from_components(components::AbstractArray{<:Num, N}) where {N}
+    return Symbolics.Arr{Num, N}(components)
 end
 
 @register_symbolic derivative(interp::AbstractInterpolation, t, order::Integer) false
