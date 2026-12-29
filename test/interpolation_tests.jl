@@ -2959,3 +2959,26 @@ end
     scalar_interp = LinearInterpolation([1.0, 2.0], [0.0, 1.0])
     @test scalar_interp(τ) isa Symbolics.Num
 end
+
+@testset "Symbolic interpolation differentiation" begin
+    @variables τ
+
+    interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0, 2])
+    derivative = Symbolics.expand_derivatives(Symbolics.Differential(τ)(interp(τ)))
+    generated = Symbolics.build_function(derivative, τ; expression = Val(false))
+    f = generated isa Tuple ? first(generated) : generated
+    @test f(1.0) ≈ [0.5, 0.5]
+
+    component_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(interp(τ)[2])
+    )
+    f_component = Symbolics.build_function(component_derivative, τ; expression = Val(false))
+    @test f_component(1.0) ≈ 0.5
+
+    scalar_interp = LinearInterpolation([0.0, 1.0], [0.0, 2.0])
+    scalar_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(scalar_interp(τ))
+    )
+    f_scalar = Symbolics.build_function(scalar_derivative, τ; expression = Val(false))
+    @test f_scalar(1.0) ≈ 0.5
+end
