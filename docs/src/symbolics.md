@@ -24,6 +24,15 @@ f_ex = build_function(ex, τ, expression = Val{false})
 @test f_ex(0.5) ≈ cos(0.5) * A(0.5) # true
 ```
 
+Array-valued interpolations with a fixed, nonempty one-based sample shape return a
+symbolic array whose entries can be indexed. For example, `A(τ)[i]` is the `i`-th output
+component of a vector-valued interpolation. Interpolations whose output shape can vary
+with time (ragged samples), have empty outputs, or use offset sample axes are evaluated
+as one whole value in symbolic expressions. Their generated functions preserve the
+runtime shape and errors, but their symbolic calls are scalars and cannot be indexed
+symbolically. Shape-preserving symbolic indexing applies to positive-rank outputs;
+zero-dimensional array outputs are evaluated as scalar values.
+
 ### Symbolic Derivatives
 
 ```@example symbolics
@@ -44,6 +53,9 @@ ex3 = expand_derivatives(D(D(A(τ))))
 f_deriv2 = build_function(ex3, τ, expression = Val{false})
 @test f_deriv2(0.5) ≈ DataInterpolations.derivative(A, 0.5, 2) # true
 ```
+
+The same derivative workflow applies to array-valued interpolations: differentiating the
+whole array or one of its components preserves the output shape.
 
 ### Symbolic construction
 
