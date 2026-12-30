@@ -2873,6 +2873,21 @@ end
     @test_throws ArgumentError LinearInterpolation(1:3, 1:5)
 end
 
+struct CountingInterpolation{U, T, I} <: DataInterpolations.AbstractInterpolation{Float64}
+    u::U
+    t::T
+    iguesser::I
+    extrapolation_left::DataInterpolations.ExtrapolationType.T
+    extrapolation_right::DataInterpolations.ExtrapolationType.T
+    calls::Base.RefValue{Int}
+end
+
+function DataInterpolations._interpolate(A::CountingInterpolation, t::Number, iguess)
+    A.calls[] += 1
+    fraction = (t - first(A.t)) / (last(A.t) - first(A.t))
+    return @. (1 - fraction) * A.u[:, 1] + fraction * A.u[:, 2]
+end
+
 @testset "Symbolic interpolation" begin
     rng = StableRNG(50225)
 
@@ -2943,6 +2958,7 @@ end
     sym = interp(τ)
     @test sym isa AbstractArray
     @test size(sym) == output_size(interp) == (2,)
+    @test axes(sym) == (Base.OneTo(2),)
     @test sym[2] isa Symbolics.Num
     f, _ = Symbolics.build_function(sym, τ; expression = Val{false})
     @test f(0.5) == interp(0.5) == [2.0, 3.0]
@@ -2958,6 +2974,19 @@ end
 
     scalar_interp = LinearInterpolation([1.0, 2.0], [0.0, 1.0])
     @test scalar_interp(τ) isa Symbolics.Num
+
+    @variables int_time::Int
+    integer_interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0, 2])
+    integer_sym = integer_interp(int_time)
+    @test integer_sym isa AbstractArray
+    @test Symbolics.SymbolicUtils.symtype(Symbolics.unwrap(integer_sym[1])) <: Real
+    f_integer_component = Symbolics.build_function(
+        integer_sym[1], int_time; expression = Val{false}
+    )
+    @test f_integer_component(1) isa Float64
+    @test f_integer_component(1) ≈ 0.5
+    f_integer, _ = Symbolics.build_function(integer_sym, int_time; expression = Val{false})
+    @test f_integer(1) ≈ [0.5, 1.0]
 end
 
 @testset "Symbolic interpolation differentiation" begin
@@ -2981,4 +3010,115 @@ end
     )
     f_scalar = Symbolics.build_function(scalar_derivative, τ; expression = Val(false))
     @test f_scalar(1.0) ≈ 0.5
+
+    quadratic_interp = QuadraticInterpolation(
+        [0.0 1.0 4.0; 0.0 3.0 12.0], [0.0, 1.0, 2.0]
+    )
+    D = Symbolics.Differential(τ)
+    first_derivative = Symbolics.expand_derivatives(D(quadratic_interp(τ)))
+    second_derivative = Symbolics.expand_derivatives(D(D(quadratic_interp(τ))))
+    generated_first = Symbolics.build_function(first_derivative, τ; expression = Val(false))
+    f_first = generated_first isa Tuple ? first(generated_first) : generated_first
+    @test f_first(1.0) ≈ [2.0, 6.0]
+    generated_second = Symbolics.build_function(second_derivative, τ; expression = Val(false))
+    f_second = generated_second isa Tuple ? first(generated_second) : generated_second
+    @test f_second(1.0) ≈ [2.0, 6.0]
+
+    component_first = Symbolics.expand_derivatives(D(quadratic_interp(τ)[2]))
+    component_second = Symbolics.expand_derivatives(D(D(quadratic_interp(τ)[2])))
+    f_component_first = Symbolics.build_function(component_first, τ; expression = Val(false))
+    @test f_component_first(1.0) ≈ 6.0
+    f_component_second = Symbolics.build_function(
+        component_second, τ; expression = Val(false)
+    )
+    @test f_component_second(1.0) ≈ 6.0
+end
+
+@testset "Symbolic interpolation whole-value fallbacks" begin
+    @variables τ
+
+    offset_interp = LinearInterpolation(
+        [OffsetArray([0.0, 0.5], 2:3), OffsetArray([1.0, 1.5], 2:3)], [0.0, 2.0]
+    )
+    @test offset_interp(τ) isa Symbolics.Num
+    for checkbounds in (false, true)
+        generated = Symbolics.build_function(
+            offset_interp(τ), τ; expression = Val(false), checkbounds = checkbounds
+        )
+        f_offset = generated isa Tuple ? first(generated) : generated
+        offset_values = f_offset(1.0)
+        @test axes(offset_values) == (2:3,)
+        @test collect(offset_values) ≈ [0.5, 1.0]
+    end
+
+    ragged_interp = ConstantInterpolation([[1.0], [2.0, 3.0, 4.0]], [0.0, 2.0])
+    @test ragged_interp(τ) isa Symbolics.Num
+    generated = Symbolics.build_function(ragged_interp(τ), τ; expression = Val(false))
+    f_ragged = generated isa Tuple ? first(generated) : generated
+    @test f_ragged(2.0) == ragged_interp(2.0) == [2.0, 3.0, 4.0]
+
+    reversed_ragged = ConstantInterpolation([[2.0, 3.0, 4.0], [1.0]], [0.0, 2.0])
+    generated = Symbolics.build_function(reversed_ragged(τ), τ; expression = Val(false))
+    f_reversed = generated isa Tuple ? first(generated) : generated
+    @test f_reversed(2.0) == reversed_ragged(2.0) == [1.0]
+
+    zero_dim_interp = LinearInterpolation([fill(0.0), fill(1.0)], [0.0, 2.0])
+    @test zero_dim_interp(τ) isa Symbolics.Num
+    generated = Symbolics.build_function(zero_dim_interp(τ), τ; expression = Val(false))
+    f_zero_dim = generated isa Tuple ? first(generated) : generated
+    @test f_zero_dim(1.0) == fill(0.5)
+
+    empty_interp = LinearInterpolation(ones(0, 2), [0.0, 2.0])
+    @test empty_interp(τ) isa Symbolics.Num
+    generated = Symbolics.build_function(empty_interp(τ), τ; expression = Val(false))
+    f_empty = generated isa Tuple ? first(generated) : generated
+    empty_values = f_empty(1.0)
+    @test empty_values isa Vector{Float64}
+    @test isempty(empty_values)
+    @test_throws DataInterpolations.RightExtrapolationError f_empty(3.0)
+    @test_throws DataInterpolations.RightExtrapolationError empty_interp(3.0)
+end
+
+@testset "Symbolic interpolation input arguments" begin
+    @variables τ σ
+    interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0, 2])
+
+    @variables raw_string::String
+    @test_throws AssertionError interp(raw_string)
+    @variables raw_times[1:2]
+    @test_throws ArgumentError interp(raw_times)
+
+    batch = interp([τ, σ])
+    @test size(batch) == (2, 2)
+    generated_batch = Symbolics.build_function(batch, τ, σ; expression = Val(false))
+    f_batch = generated_batch isa Tuple ? first(generated_batch) : generated_batch
+    @test f_batch(1.0, 2.0) ≈ [0.5 1.0; 1.0 1.5]
+
+    scalar_interp = LinearInterpolation([0.0, 0.5], [0, 2])
+    scalar_batch = scalar_interp([τ, σ])
+    @test scalar_batch isa AbstractVector
+    generated_scalar_batch = Symbolics.build_function(
+        scalar_batch, τ, σ; expression = Val(false)
+    )
+    f_scalar_batch = generated_scalar_batch isa Tuple ? first(generated_scalar_batch) :
+        generated_scalar_batch
+    @test f_scalar_batch(1.0, 2.0) ≈ [0.25, 0.5]
+end
+
+@testset "Symbolic interpolation evaluates the whole array once" begin
+    @variables τ
+    u = [0.0 1.0; 2.0 3.0]
+    t = [0.0, 2.0]
+    calls = Ref(0)
+    counted = CountingInterpolation(
+        u, t, FindFirstFunctions.Guesser(t),
+        DataInterpolations.ExtrapolationType.None,
+        DataInterpolations.ExtrapolationType.None, calls
+    )
+    counted_symbol = counted(τ)
+    @test size(counted_symbol) == (2,)
+    f_counted, _ = Symbolics.build_function(counted_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_counted(1.0) == [0.5, 2.5]
+    @test calls[] == 1
 end
