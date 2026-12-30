@@ -24,14 +24,16 @@ f_ex = build_function(ex, τ, expression = Val{false})
 @test f_ex(0.5) ≈ cos(0.5) * A(0.5) # true
 ```
 
-Array-valued interpolations with a fixed, nonempty one-based sample shape return a
-symbolic array whose entries can be indexed. For example, `A(τ)[i]` is the `i`-th output
-component of a vector-valued interpolation. Interpolations whose output shape can vary
-with time (ragged samples), have empty outputs, or use offset sample axes are evaluated
-as one whole value in symbolic expressions. Their generated functions preserve the
-runtime shape and errors, but their symbolic calls are scalars and cannot be indexed
+Array-valued interpolations with a fixed, nonempty one-based sample shape and
+real-valued samples return a symbolic array whose entries can be indexed. For example,
+`A(τ)[i]` is the `i`-th output component of a vector-valued interpolation.
+Interpolations whose output shape can vary with time (ragged samples), have empty
+outputs, use offset sample axes, or have complex-valued samples are evaluated as one
+whole value in symbolic expressions. Their generated functions preserve the runtime
+shape and errors, but their symbolic calls are scalars and cannot be indexed
 symbolically. Shape-preserving symbolic indexing applies to positive-rank outputs;
-zero-dimensional array outputs are evaluated as scalar values.
+zero-dimensional array outputs use a scalar-shaped symbolic term and retain their
+zero-dimensional array value at runtime.
 
 ### Symbolic Derivatives
 

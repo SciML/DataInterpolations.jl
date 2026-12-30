@@ -15,16 +15,17 @@ end
 Base.nameof(interp::AbstractInterpolation) = :Interpolation
 
 # The axes of one output value when they are guaranteed to be static, nonempty
-# and one-based. Sample representations with variable lengths, empty values or
-# offset axes are excluded: their symbolic calls must keep the whole-value form
-# so code generation evaluates them once and preserves their runtime shape.
+# and one-based. Sample representations with variable lengths, empty values,
+# offset axes or non-real elements are excluded: their symbolic calls must keep
+# the whole-value form so code generation evaluates them once and preserves
+# their runtime shape and values.
 function _array_output_axes(interp::AbstractInterpolation)
     u = interp.u
-    if u isa AbstractVector{<:Number}
+    if u isa AbstractVector{<:Real}
         return nothing
-    elseif u isa AbstractArray{<:Number}
+    elseif u isa AbstractArray{<:Real}
         output_axes = Base.front(axes(u))
-    elseif u isa AbstractVector{<:AbstractArray{<:Number}}
+    elseif u isa AbstractVector{<:AbstractArray{<:Real}}
         isempty(u) && return nothing
         sample_axes = axes(first(u))
         all(sample -> axes(sample) == sample_axes, u) || return nothing
@@ -34,7 +35,8 @@ function _array_output_axes(interp::AbstractInterpolation)
         return nothing
     end
     isempty(output_axes) && return nothing
-    all(axis -> axis isa Base.OneTo && !isempty(axis), output_axes) || return nothing
+    all(axis -> axis isa AbstractUnitRange && !isempty(axis) && first(axis) == 1, output_axes) ||
+        return nothing
     return output_axes
 end
 
@@ -55,6 +57,11 @@ end
 # the callable, so equal-looking interpolation literals do not share generated
 # code while registered derivatives keep the result array-shaped.
 struct _SymbolicInterpolationCall{I <: AbstractInterpolation}
+    interp::I
+    order::Int
+    token::UInt
+end
+struct _SymbolicScaledInterpolationCall{I <: AbstractInterpolation}
     interp::I
     order::Int
     token::UInt
@@ -87,14 +94,56 @@ function SymbolicUtils.promote_shape(
     return SymbolicUtils.ShapeVecT(map(Base.OneTo, length.(axes)))
 end
 
+function (op::_SymbolicScaledInterpolationCall)(x::SymbolicUtils.BasicSymbolic{T}, s) where {T}
+    @assert !SymbolicUtils.is_array_shape(SymbolicUtils.shape(x))
+    @assert SymbolicUtils.symtype(x) <: Real
+    return Symbolics.term(op, x, s; vartype = T)
+end
+function (op::_SymbolicScaledInterpolationCall)(x::Number, s::Number)
+    value = op.order == 0 ? op.interp(x) : derivative(op.interp, x, op.order)
+    return s * value
+end
+function (op::_SymbolicScaledInterpolationCall)(x::Num, s::Real)
+    unwrapped_s = s isa Num ? SymbolicUtils.unwrap(s) : s
+    return Symbolics.wrap(op(SymbolicUtils.unwrap(x), unwrapped_s))
+end
+function SymbolicUtils.promote_symtype(
+        op::_SymbolicScaledInterpolationCall, tx::Type, ts::Type
+    )
+    axes = _array_output_axes(op.interp)
+    axes === nothing && return Real
+    return Array{Real, length(axes)}
+end
+function SymbolicUtils.promote_shape(
+        op::_SymbolicScaledInterpolationCall, sx::SymbolicUtils.ShapeT,
+        ss::SymbolicUtils.ShapeT
+    )
+    @nospecialize sx ss
+    axes = _array_output_axes(op.interp)
+    axes === nothing && return SymbolicUtils.ShapeVecT()
+    return SymbolicUtils.ShapeVecT(map(Base.OneTo, length.(axes)))
+end
+
+# Array-valued symbolic expressions that preserve their shape and evaluate as a
+# single symbolic array during code generation.
+abstract type _AbstractSymbolicArray{N} <: AbstractArray{Num, N} end
+
 # An array-valued symbolic interpolation result. It stays a single array-shaped
 # term for code generation and `Differential`, instead of duplicating the
 # interpolation call once per output component.
-struct SymbolicInterpolationArray{N, I <: AbstractInterpolation} <: AbstractArray{Num, N}
+struct SymbolicInterpolationArray{N, I <: AbstractInterpolation} <: _AbstractSymbolicArray{N}
     value::Symbolics.Arr{Num, N}
     interp::I
     t::Num
     order::Int
+end
+
+# An array-shaped symbolic expression that is not itself an interpolation call,
+# such as a scaled interpolation or the component-wise derivative fallback. It
+# remains one array-valued expression for code generation and supports nested
+# differentiation.
+struct SymbolicArray{N} <: _AbstractSymbolicArray{N}
+    value::Symbolics.Arr{Num, N}
 end
 
 function _interpolation_array(interp::AbstractInterpolation, t::Num, order::Integer)
@@ -108,36 +157,82 @@ function _interpolation_array(interp::AbstractInterpolation, t::Num, order::Inte
     return SymbolicInterpolationArray(value, interp, t, Int(order))
 end
 
-Base.size(A::SymbolicInterpolationArray) = size(A.value)
-Base.axes(A::SymbolicInterpolationArray) = map(Base.OneTo, size(A.value))
-Base.length(A::SymbolicInterpolationArray) = length(A.value)
-Base.getindex(A::SymbolicInterpolationArray, I...) = getindex(A.value, I...)
-Base.IndexStyle(::Type{<:SymbolicInterpolationArray}) = IndexCartesian()
+Base.size(A::_AbstractSymbolicArray) = size(A.value)
+Base.axes(A::_AbstractSymbolicArray) = map(Base.OneTo, size(A.value))
+Base.length(A::_AbstractSymbolicArray) = length(A.value)
+Base.getindex(A::_AbstractSymbolicArray, I...) = getindex(A.value, I...)
+Base.IndexStyle(::Type{<:_AbstractSymbolicArray}) = IndexCartesian()
+
+function _scaled_interpolation_value(A::SymbolicInterpolationArray, factor::Real)
+    x = SymbolicUtils.unwrap(A.t)
+    unwrapped_factor = factor isa Num ? SymbolicUtils.unwrap(factor) : factor
+    value = _SymbolicScaledInterpolationCall(
+        A.interp, A.order, _interpolation_token(A.interp)
+    )(x, unwrapped_factor)
+    return value isa Symbolics.Arr ? value : Symbolics.wrap(value)
+end
+function Base.:*(x::Real, A::SymbolicInterpolationArray)
+    return SymbolicArray(_scaled_interpolation_value(A, x))
+end
+function Base.:*(A::SymbolicInterpolationArray, x::Real)
+    return SymbolicArray(_scaled_interpolation_value(A, x))
+end
+
+Symbolics.expand_derivatives(A::_AbstractSymbolicArray, simplify = false; kwargs...) = A
+function Symbolics.build_function(A::_AbstractSymbolicArray, args...; kwargs...)
+    return Symbolics.build_function(A.value, args...; kwargs...)
+end
+
+function _componentwise_differential(value::Symbolics.Arr{Num, N}, D) where {N}
+    isinteger(D.order) || throw(ArgumentError("derivative order must be an integer"))
+    components = Array{Num, N}(undef, size(value))
+    for index in CartesianIndices(axes(value))
+        component = value[Tuple(index)...]
+        for _ in 1:floor(Int, D.order)
+            component = Symbolics.derivative(component, D.x)
+        end
+        components[index] = component
+    end
+    return SymbolicArray(Symbolics.Arr{Num, N}(components))
+end
 
 # `Differential` on an array-shaped call cannot be expanded by Symbolics. When
 # its variable is the interpolation time, use the registered array derivative
 # operation directly so the result stays a single callable array term. Other
-# derivatives fall back to the scalar component derivative rules.
+# derivatives fall back to the scalar component derivative rules, wrapped so
+# that another `Differential` stays inside this extension.
 function (D::Symbolics.Differential)(A::SymbolicInterpolationArray)
     x = SymbolicUtils.unwrap(A.t)
     if D.order isa Integer && isequal(D.x, x)
         return _interpolation_array(A.interp, A.t, A.order + Int(D.order))
     end
-    isinteger(D.order) || throw(ArgumentError("derivative order must be an integer"))
-    components = Array{Num, ndims(A.value)}(undef, size(A.value))
-    for index in CartesianIndices(axes(A.value))
-        value = A.value[Tuple(index)...]
-        for _ in 1:floor(Int, D.order)
-            value = Symbolics.derivative(value, D.x)
-        end
-        components[index] = value
-    end
-    return Symbolics.Arr{Num, ndims(A.value)}(components)
+    return _componentwise_differential(A.value, D)
+end
+function (D::Symbolics.Differential)(A::SymbolicArray)
+    return _componentwise_differential(A.value, D)
 end
 
-Symbolics.expand_derivatives(A::SymbolicInterpolationArray, simplify = false; kwargs...) = A
-function Symbolics.build_function(A::SymbolicInterpolationArray, args...; kwargs...)
-    return Symbolics.build_function(A.value, args...; kwargs...)
+function (s::SymbolicUtils.Substituter)(A::SymbolicInterpolationArray)
+    value = s(A.value)
+    if value isa Symbolics.Arr
+        basic = SymbolicUtils.unwrap(value)
+        if SymbolicUtils.iscall(basic)
+            op = SymbolicUtils.operation(basic)
+            args = SymbolicUtils.arguments(basic)
+            if op isa _SymbolicInterpolationCall && op.interp === A.interp &&
+                    op.order == A.order && length(args) == 1 &&
+                    args[1] isa SymbolicUtils.BasicSymbolic
+                t = Symbolics.wrap(args[1])
+                return SymbolicInterpolationArray(value, A.interp, t, A.order)
+            end
+        end
+        return SymbolicArray(value)
+    end
+    return value
+end
+function (s::SymbolicUtils.Substituter)(A::SymbolicArray)
+    value = s(A.value)
+    return value isa Symbolics.Arr ? SymbolicArray(value) : value
 end
 
 function (interp::AbstractInterpolation)(x::SymbolicUtils.BasicSymbolic{T}) where {T}
@@ -157,12 +252,14 @@ function (interp::AbstractInterpolation)(x::Num)
     end
     return result
 end
-function (interp::AbstractInterpolation)(x::Symbolics.Arr)
-    throw(
-        ArgumentError(
-            "interpolation at a raw symbolic array is not supported; evaluate it at scalar times instead"
-        )
-    )
+function (interp::AbstractInterpolation)(t::Symbolics.Arr{<:Any, 1})
+    if interp.u isa AbstractVector
+        return map(interp, t)
+    elseif interp.u isa AbstractArray
+        # `Symbolics.Arr` axes can be UnitRanges, which Base's generator
+        # collection does not support for `stack`; use the regular vector path.
+        return stack(interp, [t[i] for i in eachindex(t)])
+    end
 end
 
 @register_symbolic derivative(interp::AbstractInterpolation, t, order::Integer) false
@@ -198,6 +295,12 @@ end
 @register_derivative (op::_SymbolicInterpolationCall)(t) 1 _SymbolicInterpolationCall(
     op.interp, op.order + 1, op.token
 )(t)
+@register_derivative (op::_SymbolicScaledInterpolationCall)(x, s) 1 _SymbolicScaledInterpolationCall(
+    op.interp, op.order + 1, op.token
+)(x, s)
+@register_derivative (op::_SymbolicScaledInterpolationCall)(x, s) 2 _SymbolicInterpolationCall(
+    op.interp, op.order, op.token
+)(x)
 @register_derivative derivative(interp, t, ord) 2 derivative(interp, t, ord + 1)
 @register_derivative (interp::AbstractInterpolation)(t) 1 _symbolic_derivative_term(interp, t, 1)
 

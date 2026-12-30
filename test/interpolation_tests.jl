@@ -2972,6 +2972,18 @@ end
     f_tensor, _ = Symbolics.build_function(tensor_sym, τ; expression = Val{false})
     @test f_tensor(0.5) == tensor_interp(0.5)
 
+    svector_interp = LinearInterpolation(
+        [SVector(0.0, 0.0), SVector(2.0, 2.0)], [0.0, 2.0]
+    )
+    svector_sym = svector_interp(τ)
+    @test size(svector_sym) == (2,)
+    f_svector, _ = Symbolics.build_function(svector_sym, τ; expression = Val{false})
+    @test f_svector(1.0) == svector_interp(1.0) == [1.0, 1.0]
+    f_svector_component = Symbolics.build_function(
+        svector_sym[2], τ; expression = Val{false}
+    )
+    @test f_svector_component(1.0) == 1.0
+
     scalar_interp = LinearInterpolation([1.0, 2.0], [0.0, 1.0])
     @test scalar_interp(τ) isa Symbolics.Num
 
@@ -2979,7 +2991,7 @@ end
     integer_interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0, 2])
     integer_sym = integer_interp(int_time)
     @test integer_sym isa AbstractArray
-    @test Symbolics.SymbolicUtils.symtype(Symbolics.unwrap(integer_sym[1])) <: Real
+    @test Symbolics.SymbolicUtils.symtype(Symbolics.unwrap(integer_sym[1])) === Real
     f_integer_component = Symbolics.build_function(
         integer_sym[1], int_time; expression = Val{false}
     )
@@ -3045,6 +3057,52 @@ end
 
     # Fractional derivatives are rejected before the component fallback runs.
     @test_throws ArgumentError Symbolics.Differential(τ, 3 // 2)(interp(τ))
+
+    scaled = 2 * interp(τ)
+    scaled_derivative = Symbolics.expand_derivatives(Symbolics.Differential(τ)(scaled))
+    f_scaled_derivative = Symbolics.build_function(
+        scaled_derivative, τ; expression = Val(false)
+    )
+    f_scaled_derivative = f_scaled_derivative isa Tuple ? first(f_scaled_derivative) :
+        f_scaled_derivative
+    @test f_scaled_derivative(1.0) ≈ [1.0, 1.0]
+
+    right_scaled = interp(τ) * 2
+    f_right_scaled = Symbolics.build_function(right_scaled, τ; expression = Val(false))
+    f_right_scaled = f_right_scaled isa Tuple ? first(f_right_scaled) : f_right_scaled
+    @test f_right_scaled(1.0) ≈ [1.0, 2.0]
+
+    @variables q s
+    substituted = Symbolics.substitute(interp(s), Dict(s => q))
+    substituted_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(q)(substituted)
+    )
+    f_substituted = Symbolics.build_function(
+        substituted_derivative, q; expression = Val(false)
+    )
+    f_substituted = f_substituted isa Tuple ? first(f_substituted) : f_substituted
+    @test f_substituted(1.0) ≈ [0.5, 0.5]
+
+    folded = Symbolics.substitute(interp(s), Dict(s => q); fold = Val(true))
+    folded_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(q)(folded)
+    )
+    f_folded = Symbolics.build_function(
+        folded_derivative, q; expression = Val(false)
+    )
+    f_folded = f_folded isa Tuple ? first(f_folded) : f_folded
+    @test f_folded(1.0) ≈ [0.5, 0.5]
+
+    composed = quadratic_interp(2q)
+    composed_second = Symbolics.expand_derivatives(
+        Symbolics.Differential(q)(Symbolics.Differential(q)(composed))
+    )
+    f_composed_second = Symbolics.build_function(
+        composed_second, q; expression = Val(false)
+    )
+    f_composed_second = f_composed_second isa Tuple ? first(f_composed_second) :
+        f_composed_second
+    @test f_composed_second(0.5) ≈ [8.0, 24.0]
 end
 
 @testset "Symbolic interpolation whole-value fallbacks" begin
@@ -3098,6 +3156,14 @@ end
     generated = Symbolics.build_function(abstract_values(τ), τ; expression = Val(false))
     f_abstract = generated isa Tuple ? first(generated) : generated
     @test f_abstract(0.5) == abstract_values(0.5) == [1.0, 2.0]
+
+    complex_interp = LinearInterpolation([im 2 + 2im; 1.0 3.0], [0.0, 2.0])
+    @test complex_interp(τ) isa Symbolics.Num
+    generated = Symbolics.build_function(complex_interp(τ), τ; expression = Val(false))
+    f_complex = generated isa Tuple ? first(generated) : generated
+    expected_complex = complex_interp(1.0)
+    @test expected_complex == [1.0 + 1.5im, 2.0]
+    @test f_complex(1.0) ≈ expected_complex
 end
 
 @testset "Symbolic interpolation input arguments" begin
@@ -3106,8 +3172,14 @@ end
 
     @variables raw_string::String
     @test_throws AssertionError interp(raw_string)
-    @variables raw_times[1:2]
-    @test_throws ArgumentError interp(raw_times)
+
+    @variables times[1:2]
+    @test_throws AssertionError interp(Symbolics.unwrap(times))
+    times_batch = interp(times)
+    generated_times_batch = Symbolics.build_function(times_batch, times; expression = Val(false))
+    f_times_batch = generated_times_batch isa Tuple ? first(generated_times_batch) :
+        generated_times_batch
+    @test f_times_batch([1.0, 2.0]) ≈ [0.5 1.0; 1.0 1.5]
 
     batch = interp([τ, σ])
     @test size(batch) == (2, 2)
@@ -3124,6 +3196,15 @@ end
     f_scalar_batch = generated_scalar_batch isa Tuple ? first(generated_scalar_batch) :
         generated_scalar_batch
     @test f_scalar_batch(1.0, 2.0) ≈ [0.25, 0.5]
+
+    scalar_times_batch = scalar_interp(times)
+    @test scalar_times_batch isa AbstractVector
+    generated_scalar_times_batch = Symbolics.build_function(
+        scalar_times_batch, times; expression = Val(false)
+    )
+    f_scalar_times_batch = generated_scalar_times_batch isa Tuple ?
+        first(generated_scalar_times_batch) : generated_scalar_times_batch
+    @test f_scalar_times_batch([1.0, 2.0]) ≈ [0.25, 0.5]
 end
 
 @testset "Symbolic interpolation evaluates the whole array once" begin
@@ -3141,6 +3222,19 @@ end
     f_counted, _ = Symbolics.build_function(counted_symbol, τ; expression = Val(false))
     calls[] = 0
     @test f_counted(1.0) == [0.5, 2.5]
+    @test calls[] == 1
+
+    scaled_symbol = 2 * counted(τ)
+    @test size(scaled_symbol) == (2,)
+    f_scaled, _ = Symbolics.build_function(scaled_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_scaled(1.0) == [1.0, 5.0]
+    @test calls[] == 1
+
+    weighted_symbol = cos(τ) * counted(τ)
+    f_weighted, _ = Symbolics.build_function(weighted_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_weighted(1.0) ≈ cos(1.0) .* [0.5, 2.5]
     @test calls[] == 1
 end
 
