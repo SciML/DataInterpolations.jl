@@ -50,30 +50,37 @@ function SymbolicUtils.promote_shape(interp::AbstractInterpolation, args::Symbol
     return SymbolicUtils.ShapeVecT(map(Base.OneTo, length.(axes)))
 end
 
-# Symbolic derivative terms for array-valued interpolations. The interpolation
-# instance and derivative order are part of the callable so the registered
-# derivative rule can keep the result array-shaped at every order.
-struct _SymbolicDerivative{I <: AbstractInterpolation}
+# A callable for array-valued symbolic interpolations and their derivatives.
+# The interpolation instance, derivative order and identity token are part of
+# the callable, so equal-looking interpolation literals do not share generated
+# code while registered derivatives keep the result array-shaped.
+struct _SymbolicInterpolationCall{I <: AbstractInterpolation}
     interp::I
     order::Int
+    token::UInt
 end
-function (op::_SymbolicDerivative)(x::SymbolicUtils.BasicSymbolic{T}) where {T}
+function _interpolation_token(interp::AbstractInterpolation)
+    return hash((objectid(interp), objectid(interp.u), objectid(interp.t)))
+end
+function (op::_SymbolicInterpolationCall)(x::SymbolicUtils.BasicSymbolic{T}) where {T}
     @assert !SymbolicUtils.is_array_shape(SymbolicUtils.shape(x))
     @assert SymbolicUtils.symtype(x) <: Real
     return Symbolics.term(op, x; vartype = T)
 end
-function (op::_SymbolicDerivative)(x::Num)
+function (op::_SymbolicInterpolationCall)(x::Num)
     return Symbolics.wrap(op(SymbolicUtils.unwrap(x)))
 end
-function (op::_SymbolicDerivative)(x::Number)
-    return derivative(op.interp, x, op.order)
+function (op::_SymbolicInterpolationCall)(x::Number)
+    return op.order == 0 ? op.interp(x) : derivative(op.interp, x, op.order)
 end
-function SymbolicUtils.promote_symtype(op::_SymbolicDerivative, t::Type)
+function SymbolicUtils.promote_symtype(op::_SymbolicInterpolationCall, t::Type)
     axes = _array_output_axes(op.interp)
     axes === nothing && return Real
     return Array{Real, length(axes)}
 end
-function SymbolicUtils.promote_shape(op::_SymbolicDerivative, args::SymbolicUtils.ShapeT...)
+function SymbolicUtils.promote_shape(
+        op::_SymbolicInterpolationCall, args::SymbolicUtils.ShapeT...
+    )
     @nospecialize args
     axes = _array_output_axes(op.interp)
     axes === nothing && return SymbolicUtils.ShapeVecT()
@@ -93,10 +100,9 @@ end
 function _interpolation_array(interp::AbstractInterpolation, t::Num, order::Integer)
     x = SymbolicUtils.unwrap(t)
     value = Symbolics.wrap(
-        Symbolics.term(
-            _SymbolicDerivative(interp, Int(order)), x;
-            vartype = SymbolicUtils.vartype(x)
-        )
+        _SymbolicInterpolationCall(
+            interp, Int(order), _interpolation_token(interp)
+        )(x)
     )
     value isa Symbolics.Arr || error("expected an array-valued interpolation result")
     return SymbolicInterpolationArray(value, interp, t, Int(order))
@@ -137,6 +143,11 @@ end
 function (interp::AbstractInterpolation)(x::SymbolicUtils.BasicSymbolic{T}) where {T}
     @assert !SymbolicUtils.is_array_shape(SymbolicUtils.shape(x))
     @assert SymbolicUtils.symtype(x) <: Real
+    if _array_output_axes(interp) !== nothing
+        return _SymbolicInterpolationCall(
+            interp, 0, _interpolation_token(interp)
+        )(x)
+    end
     return Symbolics.term(interp, x; vartype = T)
 end
 function (interp::AbstractInterpolation)(x::Num)
@@ -179,10 +190,14 @@ end
 
 function _symbolic_derivative_term(interp::AbstractInterpolation, t, order::Integer)
     return _array_output_axes(interp) === nothing ? derivative(interp, t, order) :
-        _SymbolicDerivative(interp, Int(order))(t)
+        _SymbolicInterpolationCall(
+            interp, Int(order), _interpolation_token(interp)
+        )(t)
 end
 
-@register_derivative (op::_SymbolicDerivative)(t) 1 _SymbolicDerivative(op.interp, op.order + 1)(t)
+@register_derivative (op::_SymbolicInterpolationCall)(t) 1 _SymbolicInterpolationCall(
+    op.interp, op.order + 1, op.token
+)(t)
 @register_derivative derivative(interp, t, ord) 2 derivative(interp, t, ord + 1)
 @register_derivative (interp::AbstractInterpolation)(t) 1 _symbolic_derivative_term(interp, t, 1)
 

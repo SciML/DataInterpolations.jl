@@ -3122,3 +3122,28 @@ end
     @test f_counted(1.0) == [0.5, 2.5]
     @test calls[] == 1
 end
+
+@testset "Symbolic interpolation keeps distinct instances" begin
+    @variables τ
+    t = [0.0, 1.0]
+    u = [1.0 2.0; 3.0 4.0]
+    first_interp = LinearInterpolation(copy(u), t)
+    second_interp = LinearInterpolation(copy(u), t)
+    f_first, _ = Symbolics.build_function(first_interp(τ), τ; expression = Val(false))
+    f_second, _ = Symbolics.build_function(second_interp(τ), τ; expression = Val(false))
+    f_first_derivative, _ = Symbolics.build_function(
+        Symbolics.expand_derivatives(Symbolics.Differential(τ)(first_interp(τ))),
+        τ; expression = Val(false)
+    )
+    f_second_derivative, _ = Symbolics.build_function(
+        Symbolics.expand_derivatives(Symbolics.Differential(τ)(second_interp(τ))),
+        τ; expression = Val(false)
+    )
+
+    second_interp.u[1, 2] += 10.0
+
+    @test f_first(0.5) == first_interp(0.5) == [1.5, 3.5]
+    @test f_second(0.5) == second_interp(0.5) == [6.5, 3.5]
+    @test f_first_derivative(0.5) ≈ [1.0, 1.0]
+    @test f_second_derivative(0.5) ≈ [11.0, 1.0]
+end
