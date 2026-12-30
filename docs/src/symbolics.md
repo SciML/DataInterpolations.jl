@@ -54,8 +54,9 @@ f_deriv2 = build_function(ex3, τ, expression = Val{false})
 @test f_deriv2(0.5) ≈ DataInterpolations.derivative(A, 0.5, 2) # true
 ```
 
-The same derivative workflow applies to array-valued interpolations: differentiating the
-whole array or one of its components preserves the output shape.
+The same derivative workflow applies to the fixed-shape array-valued interpolations
+described above: differentiating the whole array or one of its components preserves the
+symbolic output shape.
 
 ### Symbolic construction
 
