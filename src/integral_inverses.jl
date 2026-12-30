@@ -224,15 +224,3 @@ function _interpolate(
     end
     return A.u[idx] + (t - A.t[idx]) / A.itp.u[idx_]
 end
-
-# Specialize only for argument types owned by DataInterpolations and Base.
-derivative(
-    A::Union{
-        LinearInterpolation, QuadraticInterpolation, LagrangeInterpolation,
-        AkimaInterpolation, ConstantInterpolation, SmoothedConstantInterpolation,
-        QuadraticSpline, CubicSpline, BSplineInterpolation, BSplineApprox,
-        CubicHermiteSpline, QuinticHermiteSpline, SmoothArcLengthInterpolation,
-        LinearInterpolationIntInv, ConstantInterpolationIntInv,
-    },
-    t::Union{Float16, Float32, Float64, Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128}
-) = _derivative_of_order(A, t, Val(1))

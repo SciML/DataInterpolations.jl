@@ -1,7 +1,7 @@
 using DataInterpolations, Test
 using FindFirstFunctions: FindFirstFunctions, BracketGallop
 using FiniteDifferences
-using DataInterpolations: derivative, get_transition_ts
+using DataInterpolations: derivative, get_transition_ts, invert_integral
 using Symbolics
 using StableRNGs
 using CurveFit
@@ -553,6 +553,58 @@ DataInterpolations.derivative(A::Negated, t, order) = -derivative(A.itp, t, orde
     @test derivative(A, 2.0) == derivative(A, 2.0, 1) == 4.0
     @test derivative(A, Milliseconds(2000.0)) == derivative(A, Milliseconds(2000.0), 1) == 0.004
     @test derivative(Negated(A), 2.0) == derivative(Negated(A), 2.0, 1) == -4.0
+end
+
+struct CalibratedSamples{OptionalOrder} <: AbstractVector{Float64}
+    values::Vector{Float64}
+end
+Base.size(samples::CalibratedSamples) = size(samples.values)
+Base.getindex(samples::CalibratedSamples, i::Int) = samples.values[i]
+
+function calibrated_derivative(A, t, order)
+    return order == 1 ? 4000 * (A(t + 0.125) - A(t - 0.125)) : 0.0
+end
+
+function DataInterpolations.derivative(
+        A::LinearInterpolation{CalibratedSamples{true}}, t::Real, order::Int = 1
+    )
+    return calibrated_derivative(A, t, order)
+end
+
+function DataInterpolations.derivative(
+        A::LinearInterpolation{CalibratedSamples{false}}, t::Real, order::Int
+    )
+    return calibrated_derivative(A, t, order)
+end
+
+function DataInterpolations.derivative(
+        A::DataInterpolations.LinearInterpolationIntInv{<:Any, <:Any, <:LinearInterpolation{CalibratedSamples{true}}},
+        t::Real, order::Int = 1
+    )
+    return calibrated_derivative(A, t, order)
+end
+
+function DataInterpolations.derivative(
+        A::DataInterpolations.LinearInterpolationIntInv{<:Any, <:Any, <:LinearInterpolation{CalibratedSamples{false}}},
+        t::Real, order::Int
+    )
+    return calibrated_derivative(A, t, order)
+end
+
+@testset "Default order with caller-owned samples" begin
+    for optional_order in (true, false)
+        @testset "Optional order: $optional_order" begin
+            t = [0.0, 1.0, 2.0]
+            A = LinearInterpolation(CalibratedSamples{optional_order}([2.0, 4.0, 6.0]), t)
+            @test derivative(A, 0.5) == 2000.0
+            @test derivative(A, 0.5, 1) == 2000.0
+
+            constant_rate = LinearInterpolation(CalibratedSamples{optional_order}([2.0, 2.0, 2.0]), t)
+            inverse = invert_integral(constant_rate)
+            @test derivative(inverse, 0.5) == 500.0
+            @test derivative(inverse, 0.5, 1) == 500.0
+        end
+    end
 end
 
 @testset "Jacobian tests" begin
