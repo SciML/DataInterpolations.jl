@@ -3032,6 +3032,19 @@ end
         component_second, τ; expression = Val(false)
     )
     @test f_component_second(1.0) ≈ 6.0
+
+    # Differentiating with respect to a different variable exercises the
+    # component-wise fallback of SymbolicInterpolationArray.
+    @variables ω
+    other_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(ω)(interp(τ))
+    )
+    generated_other = Symbolics.build_function(other_derivative, τ; expression = Val(false))
+    f_other = generated_other isa Tuple ? first(generated_other) : generated_other
+    @test f_other(1.0) == [0, 0]
+
+    # Fractional derivatives are rejected before the component fallback runs.
+    @test_throws ArgumentError Symbolics.Differential(τ, 3 // 2)(interp(τ))
 end
 
 @testset "Symbolic interpolation whole-value fallbacks" begin
@@ -3077,6 +3090,14 @@ end
     @test isempty(empty_values)
     @test_throws DataInterpolations.RightExtrapolationError f_empty(3.0)
     @test_throws DataInterpolations.RightExtrapolationError empty_interp(3.0)
+
+    # An abstractly typed sample array cannot prove a common static shape, so it
+    # keeps the whole-value fallback as well.
+    abstract_values = ConstantInterpolation(Any[[1.0, 2.0], [3.0, 4.0]], [0.0, 1.0])
+    @test abstract_values(τ) isa Symbolics.Num
+    generated = Symbolics.build_function(abstract_values(τ), τ; expression = Val(false))
+    f_abstract = generated isa Tuple ? first(generated) : generated
+    @test f_abstract(0.5) == abstract_values(0.5) == [1.0, 2.0]
 end
 
 @testset "Symbolic interpolation input arguments" begin
