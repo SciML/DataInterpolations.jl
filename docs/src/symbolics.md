@@ -46,6 +46,18 @@ f = build_function(A_matrix(τ), τ, expression = Val{false})
 @test f(1.0)[2] ≈ A_matrix(1.0)[2] # true
 ```
 
+To request only the in-place variant, pass `iip_config = (false, true)`; the
+generated function then writes into a caller-supplied output buffer.
+
+```@example symbolics
+out = similar(A_matrix(1.0))
+f_iip = build_function(
+    A_matrix(τ), τ, expression = Val(false), iip_config = (false, true)
+)
+f_iip(out, 1.0)
+@test out ≈ A_matrix(1.0) # true
+```
+
 ### Symbolic Derivatives
 
 ```@example symbolics

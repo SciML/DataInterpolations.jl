@@ -2974,6 +2974,23 @@ end
     @test Base.invokelatest(Core.eval(@__MODULE__, f_expression), 0.5) ==
         interp(0.5)
 
+    f_oop = Symbolics.build_function(
+        sym, τ; expression = Val(false), iip_config = (true, false)
+    )
+    @test f_oop(0.5) == interp(0.5)
+    out = similar(interp(0.5))
+    f_iip = Symbolics.build_function(
+        sym, τ; expression = Val(false), iip_config = (false, true)
+    )
+    f_iip(out, 0.5)
+    @test out == interp(0.5)
+    scaled_sym = 2 * sym
+    f_scaled_iip = Symbolics.build_function(
+        scaled_sym, τ; expression = Val(false), iip_config = (false, true)
+    )
+    f_scaled_iip(out, 0.5)
+    @test out == 2 .* interp(0.5)
+
     tensor_interp = LinearInterpolation(reshape(collect(1.0:12.0), 2, 2, 3), [0.0, 1.0, 2.0])
     tensor_sym = tensor_interp(τ)
     @test size(tensor_sym) == output_size(tensor_interp) == (2, 2)
@@ -3139,6 +3156,30 @@ end
     @test f_chained(1.0) ≈ [3.0, 6.0]
     @test f_chained_derivative(1.0) ≈ [3.0, 3.0]
 
+    weighted = interp(τ) / (1 + τ)
+    weighted_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(weighted)
+    )
+    f_weighted = Symbolics.build_function(weighted, τ; expression = Val(false))
+    f_weighted_derivative = Symbolics.build_function(
+        weighted_derivative, τ; expression = Val(false)
+    )
+    @test f_weighted(1.0) ≈ [0.25, 0.5]
+    @test f_weighted_derivative(1.0) ≈ [0.125, 0.0]
+
+    scaled_weighted = (2 * interp(τ)) / (1 + τ)
+    scaled_weighted_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(scaled_weighted)
+    )
+    f_scaled_weighted = Symbolics.build_function(
+        scaled_weighted, τ; expression = Val(false)
+    )
+    f_scaled_weighted_derivative = Symbolics.build_function(
+        scaled_weighted_derivative, τ; expression = Val(false)
+    )
+    @test f_scaled_weighted(1.0) ≈ [0.5, 1.0]
+    @test f_scaled_weighted_derivative(1.0) ≈ [0.25, 0.0]
+
     x = interp(q)
     y = interp(s)
     for fold in (Val(false), Val(true))
@@ -3154,6 +3195,55 @@ end
         f_leaf = Symbolics.build_function(leaf, q, s; expression = Val(false))
         @test f_leaf(1.0, 1.5) ≈ [0.75, 1.25]
     end
+end
+
+@testset "Symbolic interpolation substitution options" begin
+    @variables q s r V[1:2] W[1:2]
+    interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0.0, 2.0])
+    other = LinearInterpolation([2.0 3.0; 2.5 3.5], [0.0, 2.0])
+
+    # Array-valued rules must not discard the caller's filter or the fixpoint
+    # iteration in the ordinary substitution operations.
+    filtered = Symbolics.substitute(
+        interp(q), Dict{Any, Any}(q => s, V => W); filterer = Returns(false)
+    )
+    f_filtered = Symbolics.build_function(filtered, q, s; expression = Val(false))
+    @test f_filtered(1.0, 1.5) ≈ [0.5, 1.0]
+
+    filtered_wrapper = Symbolics.substitute(
+        interp(q), Dict{Any, Any}(q => s, other(s) => 2 * interp(s));
+        filterer = Returns(false)
+    )
+    f_filtered_wrapper = Symbolics.build_function(
+        filtered_wrapper, q, s; expression = Val(false)
+    )
+    @test f_filtered_wrapper(1.0, 1.5) ≈ [0.5, 1.0]
+
+    replaced = Symbolics.substitute(
+        interp(q), Dict{Any, Any}(interp(q) => other(s))
+    )
+    f_replaced = Symbolics.build_function(replaced, q, s; expression = Val(false))
+    @test f_replaced(1.0, 1.5) ≈ other(1.5)
+
+    fixed = Symbolics.fixpoint_sub(
+        interp(q), Dict{Any, Any}(q => s, s => r, V => W)
+    )
+    f_fixed = Symbolics.build_function(fixed, q, s, r; expression = Val(false))
+    @test f_fixed(1.0, 1.5, 2.0) ≈ [1.0, 1.5]
+
+    fixed_wrapper = Symbolics.fixpoint_sub(
+        interp(q), Dict{Any, Any}(q => s, s => r, other(r) => 2 * interp(r))
+    )
+    f_fixed_wrapper = Symbolics.build_function(
+        fixed_wrapper, q, s, r; expression = Val(false)
+    )
+    @test f_fixed_wrapper(1.0, 1.5, 2.0) ≈ [1.0, 1.5]
+
+    fixed_scalar = Symbolics.fixpoint_sub(interp(q), Dict(q => s, s => r))
+    f_fixed_scalar = Symbolics.build_function(
+        fixed_scalar, q, s, r; expression = Val(false)
+    )
+    @test f_fixed_scalar(1.0, 1.5, 2.0) ≈ [1.0, 1.5]
 end
 
 @testset "Symbolic interpolation whole-value fallbacks" begin
@@ -3319,6 +3409,24 @@ end
     calls[] = 0
     @test f_chained_derivative(1.0) ≈ [3.0, 3.0]
     @test calls[] == 1
+
+    weighted_symbol = counted(τ) / (1 + τ)
+    f_weighted = Symbolics.build_function(weighted_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_weighted(1.0) == [0.25, 1.25]
+    @test calls[] == 1
+
+    weighted_symbol_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(weighted_symbol)
+    )
+    f_weighted_derivative = Symbolics.build_function(
+        weighted_symbol_derivative, τ; expression = Val(false)
+    )
+    calls[] = 0
+    @test f_weighted_derivative(1.0) ≈ [0.125, -0.375]
+    # The quotient rule uses both the value and the derivative of the
+    # interpolation; each is evaluated once.
+    @test calls[] == 2
 end
 
 @testset "Symbolic interpolation keeps distinct instances" begin

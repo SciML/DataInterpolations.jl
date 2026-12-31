@@ -141,9 +141,11 @@ end
 function Base.:*(A::_AbstractSymbolicArray, x::Real)
     return SymbolicArray(_as_symbolic_array(A.value * x))
 end
-function Base.:/(A::_AbstractSymbolicArray, x::Real)
+function _divide_symbolic_array(A::_AbstractSymbolicArray, x)
     return SymbolicArray(_as_symbolic_array(A.value / x))
 end
+Base.:/(A::_AbstractSymbolicArray, x::Real) = _divide_symbolic_array(A, x)
+Base.:/(A::_AbstractSymbolicArray, x::Num) = _divide_symbolic_array(A, x)
 
 function Symbolics.expand_derivatives(
         A::SymbolicInterpolationArray, simplify = false; kwargs...
@@ -203,14 +205,21 @@ end
 
 function Symbolics.build_function(A::SymbolicInterpolationArray, args...; kwargs...)
     result = Symbolics.build_function(A.value, args...; kwargs...)
-    return result isa Tuple ? first(result) : result
+    return _select_build_function(result, kwargs)
 end
 # Componentwise derivatives lower an interpolation through its scalar entries.
 # Bind each full interpolation call once per query so the generated array does
 # not repeat the call for every entry.
 function Symbolics.build_function(A::SymbolicArray, args...; cse = true, kwargs...)
     result = Symbolics.build_function(A.value, args...; cse = cse, kwargs...)
-    return result isa Tuple ? first(result) : result
+    return _select_build_function(result, kwargs)
+end
+# Always return the out-of-place variant unless it was explicitly disabled and
+# the in-place variant was requested on its own.
+function _select_build_function(result, kwargs)
+    result isa Tuple || return result
+    iip_config = get(kwargs, :iip_config, (true, true))
+    return !iip_config[1] && iip_config[2] ? last(result) : first(result)
 end
 
 function _componentwise_differential(value::Symbolics.Arr{Num, N}, D) where {N}
@@ -252,7 +261,8 @@ end
 function _normalized_substitution_rules(rules)
     normalized = Dict{Any, Any}()
     changed = false
-    for (key, value) in rules
+    pairs = rules isa Pair ? (rules,) : rules
+    for (key, value) in pairs
         new_key = _substitution_backing(key)
         new_value = _substitution_backing(value)
         changed |= !(new_key === key) || !(new_value === value)
@@ -287,11 +297,31 @@ function (s::SymbolicUtils.Substituter{Fold})(
     ) where {Fold}
     rules = SymbolicUtils.get_substitution_dict(s)
     haskey(rules, A) && return rules[A]
+    value = s(A.value)
+    return _wrap_substitution_value(value, A)
+end
+
+# Normalize array-valued rules at the public entry points so the ordinary
+# operation keeps its own traversal and keyword options (filterer and fold for
+# `substitute`, the fixpoint iteration and its options for `fixpoint_sub`).
+function SymbolicUtils.substitute(A::_AbstractSymbolicArray, rules; kwargs...)
     normalized = _normalized_substitution_rules(rules)
     value = if normalized === nothing
-        s(A.value)
+        SymbolicUtils.substitute(A.value, rules; kwargs...)
     else
-        SymbolicUtils.substitute(A.value, normalized; fold = Val{Fold}())
+        SymbolicUtils.substitute(A.value, normalized; kwargs...)
+    end
+    return _wrap_substitution_value(value, A)
+end
+
+function Symbolics.fixpoint_sub(
+        A::_AbstractSymbolicArray, rules, OP::Type = Nothing; kwargs...
+    )
+    normalized = _normalized_substitution_rules(rules)
+    value = if normalized === nothing
+        Symbolics.fixpoint_sub(A.value, rules, OP; kwargs...)
+    else
+        Symbolics.fixpoint_sub(A.value, normalized, OP; kwargs...)
     end
     return _wrap_substitution_value(value, A)
 end
