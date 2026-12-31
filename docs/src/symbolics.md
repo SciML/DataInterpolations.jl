@@ -35,6 +35,17 @@ symbolically. Shape-preserving symbolic indexing applies to positive-rank output
 zero-dimensional array outputs use a scalar-shaped symbolic term and retain their
 zero-dimensional array value at runtime.
 
+For a whole-value array interpolation, `build_function` returns one callable for the
+complete output array by default. For example, with matrix samples:
+
+```@example symbolics
+u_matrix = [0.0 1.0; 0.5 1.5]
+A_matrix = LinearInterpolation(u_matrix, [0.0, 2.0])
+f = build_function(A_matrix(τ), τ, expression = Val{false})
+@test f(1.0) ≈ A_matrix(1.0) # true
+@test f(1.0)[2] ≈ A_matrix(1.0)[2] # true
+```
+
 ### Symbolic Derivatives
 
 ```@example symbolics

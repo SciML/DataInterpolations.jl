@@ -2887,6 +2887,10 @@ function DataInterpolations._interpolate(A::CountingInterpolation, t::Number, ig
     fraction = (t - first(A.t)) / (last(A.t) - first(A.t))
     return @. (1 - fraction) * A.u[:, 1] + fraction * A.u[:, 2]
 end
+function DataInterpolations._derivative(A::CountingInterpolation, t::Number, iguess)
+    A.calls[] += 1
+    return (A.u[:, 2] - A.u[:, 1]) ./ (last(A.t) - first(A.t))
+end
 
 @testset "Symbolic interpolation" begin
     rng = StableRNG(50225)
@@ -2960,16 +2964,21 @@ end
     @test size(sym) == output_size(interp) == (2,)
     @test axes(sym) == (Base.OneTo(2),)
     @test sym[2] isa Symbolics.Num
-    f, _ = Symbolics.build_function(sym, τ; expression = Val{false})
+    f = Symbolics.build_function(sym, τ; expression = Val{false})
     @test f(0.5) == interp(0.5) == [2.0, 3.0]
+    @test f(0.5)[2] == 3.0
     f_component = Symbolics.build_function(sym[2], τ; expression = Val{false})
     @test f_component(0.5) == interp(0.5)[2] == 3.0
+    f_expression = Symbolics.build_function(sym, τ; expression = Val{true})
+    @test f_expression isa Expr
+    @test Base.invokelatest(Core.eval(@__MODULE__, f_expression), 0.5) ==
+        interp(0.5)
 
     tensor_interp = LinearInterpolation(reshape(collect(1.0:12.0), 2, 2, 3), [0.0, 1.0, 2.0])
     tensor_sym = tensor_interp(τ)
     @test size(tensor_sym) == output_size(tensor_interp) == (2, 2)
     @test tensor_sym[1, 2] isa Symbolics.Num
-    f_tensor, _ = Symbolics.build_function(tensor_sym, τ; expression = Val{false})
+    f_tensor = Symbolics.build_function(tensor_sym, τ; expression = Val{false})
     @test f_tensor(0.5) == tensor_interp(0.5)
 
     svector_interp = LinearInterpolation(
@@ -2977,7 +2986,7 @@ end
     )
     svector_sym = svector_interp(τ)
     @test size(svector_sym) == (2,)
-    f_svector, _ = Symbolics.build_function(svector_sym, τ; expression = Val{false})
+    f_svector = Symbolics.build_function(svector_sym, τ; expression = Val{false})
     @test f_svector(1.0) == svector_interp(1.0) == [1.0, 1.0]
     f_svector_component = Symbolics.build_function(
         svector_sym[2], τ; expression = Val{false}
@@ -2986,6 +2995,10 @@ end
 
     scalar_interp = LinearInterpolation([1.0, 2.0], [0.0, 1.0])
     @test scalar_interp(τ) isa Symbolics.Num
+    f_scalar = Symbolics.build_function(
+        scalar_interp(τ), τ; expression = Val{false}
+    )
+    @test f_scalar(0.5) == scalar_interp(0.5)
 
     @variables int_time::Int
     integer_interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0, 2])
@@ -2997,7 +3010,7 @@ end
     )
     @test f_integer_component(1) isa Float64
     @test f_integer_component(1) ≈ 0.5
-    f_integer, _ = Symbolics.build_function(integer_sym, int_time; expression = Val{false})
+    f_integer = Symbolics.build_function(integer_sym, int_time; expression = Val{false})
     @test f_integer(1) ≈ [0.5, 1.0]
 end
 
@@ -3006,8 +3019,7 @@ end
 
     interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0, 2])
     derivative = Symbolics.expand_derivatives(Symbolics.Differential(τ)(interp(τ)))
-    generated = Symbolics.build_function(derivative, τ; expression = Val(false))
-    f = generated isa Tuple ? first(generated) : generated
+    f = Symbolics.build_function(derivative, τ; expression = Val(false))
     @test f(1.0) ≈ [0.5, 0.5]
 
     component_derivative = Symbolics.expand_derivatives(
@@ -3029,11 +3041,9 @@ end
     D = Symbolics.Differential(τ)
     first_derivative = Symbolics.expand_derivatives(D(quadratic_interp(τ)))
     second_derivative = Symbolics.expand_derivatives(D(D(quadratic_interp(τ))))
-    generated_first = Symbolics.build_function(first_derivative, τ; expression = Val(false))
-    f_first = generated_first isa Tuple ? first(generated_first) : generated_first
+    f_first = Symbolics.build_function(first_derivative, τ; expression = Val(false))
     @test f_first(1.0) ≈ [2.0, 6.0]
-    generated_second = Symbolics.build_function(second_derivative, τ; expression = Val(false))
-    f_second = generated_second isa Tuple ? first(generated_second) : generated_second
+    f_second = Symbolics.build_function(second_derivative, τ; expression = Val(false))
     @test f_second(1.0) ≈ [2.0, 6.0]
 
     component_first = Symbolics.expand_derivatives(D(quadratic_interp(τ)[2]))
@@ -3051,8 +3061,7 @@ end
     other_derivative = Symbolics.expand_derivatives(
         Symbolics.Differential(ω)(interp(τ))
     )
-    generated_other = Symbolics.build_function(other_derivative, τ; expression = Val(false))
-    f_other = generated_other isa Tuple ? first(generated_other) : generated_other
+    f_other = Symbolics.build_function(other_derivative, τ; expression = Val(false))
     @test f_other(1.0) == [0, 0]
 
     # Fractional derivatives are rejected before the component fallback runs.
@@ -3063,13 +3072,10 @@ end
     f_scaled_derivative = Symbolics.build_function(
         scaled_derivative, τ; expression = Val(false)
     )
-    f_scaled_derivative = f_scaled_derivative isa Tuple ? first(f_scaled_derivative) :
-        f_scaled_derivative
     @test f_scaled_derivative(1.0) ≈ [1.0, 1.0]
 
     right_scaled = interp(τ) * 2
     f_right_scaled = Symbolics.build_function(right_scaled, τ; expression = Val(false))
-    f_right_scaled = f_right_scaled isa Tuple ? first(f_right_scaled) : f_right_scaled
     @test f_right_scaled(1.0) ≈ [1.0, 2.0]
 
     @variables q s
@@ -3080,7 +3086,6 @@ end
     f_substituted = Symbolics.build_function(
         substituted_derivative, q; expression = Val(false)
     )
-    f_substituted = f_substituted isa Tuple ? first(f_substituted) : f_substituted
     @test f_substituted(1.0) ≈ [0.5, 0.5]
 
     folded = Symbolics.substitute(interp(s), Dict(s => q); fold = Val(true))
@@ -3090,7 +3095,6 @@ end
     f_folded = Symbolics.build_function(
         folded_derivative, q; expression = Val(false)
     )
-    f_folded = f_folded isa Tuple ? first(f_folded) : f_folded
     @test f_folded(1.0) ≈ [0.5, 0.5]
 
     composed = quadratic_interp(2q)
@@ -3100,9 +3104,52 @@ end
     f_composed_second = Symbolics.build_function(
         composed_second, q; expression = Val(false)
     )
-    f_composed_second = f_composed_second isa Tuple ? first(f_composed_second) :
-        f_composed_second
     @test f_composed_second(0.5) ≈ [8.0, 24.0]
+
+    Dq = Symbolics.Differential(q)
+    nested_product = Symbolics.expand_derivatives(Dq(q^2) * interp(q))
+    f_nested_product = Symbolics.build_function(
+        nested_product, q; expression = Val(false)
+    )
+    @test f_nested_product(0.5) ≈ [0.25, 0.75]
+
+    nested_time = Symbolics.expand_derivatives(interp(Dq(q^2)))
+    f_nested_time = Symbolics.build_function(nested_time, q; expression = Val(false))
+    @test f_nested_time(0.5) ≈ [0.5, 1.0]
+
+    divided = interp(τ) / 2
+    divided_derivative = Symbolics.expand_derivatives(Symbolics.Differential(τ)(divided))
+    f_divided = Symbolics.build_function(divided, τ; expression = Val(false))
+    f_divided_derivative = Symbolics.build_function(
+        divided_derivative, τ; expression = Val(false)
+    )
+    @test f_divided(1.0) ≈ [0.25, 0.5]
+    @test f_divided_derivative(1.0) ≈ [0.25, 0.25]
+
+    chained = 2 * (3 * interp(τ))
+    chained_derivative = Symbolics.expand_derivatives(Symbolics.Differential(τ)(chained))
+    f_chained = Symbolics.build_function(chained, τ; expression = Val(false))
+    f_chained_derivative = Symbolics.build_function(
+        chained_derivative, τ; expression = Val(false)
+    )
+    @test f_chained(1.0) ≈ [3.0, 6.0]
+    @test f_chained_derivative(1.0) ≈ [3.0, 3.0]
+
+    x = interp(q)
+    y = interp(s)
+    for fold in (Val(false), Val(true))
+        whole = Symbolics.substitute(x, Dict(x => y); fold = fold)
+        f_whole = Symbolics.build_function(whole, q, s; expression = Val(false))
+        @test f_whole(1.0, 1.5) ≈ [0.75, 1.25]
+
+        scaled = Symbolics.substitute(2 * x, Dict(x => y); fold = fold)
+        f_scaled = Symbolics.build_function(scaled, q, s; expression = Val(false))
+        @test f_scaled(1.0, 1.5) ≈ [1.5, 2.5]
+
+        leaf = Symbolics.substitute(x, Dict(q => s); fold = fold)
+        f_leaf = Symbolics.build_function(leaf, q, s; expression = Val(false))
+        @test f_leaf(1.0, 1.5) ≈ [0.75, 1.25]
+    end
 end
 
 @testset "Symbolic interpolation whole-value fallbacks" begin
@@ -3219,22 +3266,54 @@ end
     )
     counted_symbol = counted(τ)
     @test size(counted_symbol) == (2,)
-    f_counted, _ = Symbolics.build_function(counted_symbol, τ; expression = Val(false))
+    f_counted = Symbolics.build_function(counted_symbol, τ; expression = Val(false))
     calls[] = 0
     @test f_counted(1.0) == [0.5, 2.5]
     @test calls[] == 1
 
     scaled_symbol = 2 * counted(τ)
     @test size(scaled_symbol) == (2,)
-    f_scaled, _ = Symbolics.build_function(scaled_symbol, τ; expression = Val(false))
+    f_scaled = Symbolics.build_function(scaled_symbol, τ; expression = Val(false))
     calls[] = 0
     @test f_scaled(1.0) == [1.0, 5.0]
     @test calls[] == 1
 
     weighted_symbol = cos(τ) * counted(τ)
-    f_weighted, _ = Symbolics.build_function(weighted_symbol, τ; expression = Val(false))
+    f_weighted = Symbolics.build_function(weighted_symbol, τ; expression = Val(false))
     calls[] = 0
     @test f_weighted(1.0) ≈ cos(1.0) .* [0.5, 2.5]
+    @test calls[] == 1
+
+    divided_symbol = counted(τ) / 2
+    f_divided = Symbolics.build_function(divided_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_divided(1.0) == [0.25, 1.25]
+    @test calls[] == 1
+
+    chained_symbol = 2 * (3 * counted(τ))
+    f_chained = Symbolics.build_function(chained_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_chained(1.0) == [3.0, 15.0]
+    @test calls[] == 1
+
+    divided_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(divided_symbol)
+    )
+    f_divided_derivative = Symbolics.build_function(
+        divided_derivative, τ; expression = Val(false)
+    )
+    calls[] = 0
+    @test f_divided_derivative(1.0) ≈ [0.25, 0.25]
+    @test calls[] == 1
+
+    chained_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(chained_symbol)
+    )
+    f_chained_derivative = Symbolics.build_function(
+        chained_derivative, τ; expression = Val(false)
+    )
+    calls[] = 0
+    @test f_chained_derivative(1.0) ≈ [3.0, 3.0]
     @test calls[] == 1
 end
 
@@ -3244,13 +3323,13 @@ end
     u = [1.0 2.0; 3.0 4.0]
     first_interp = LinearInterpolation(copy(u), t)
     second_interp = LinearInterpolation(copy(u), t)
-    f_first, _ = Symbolics.build_function(first_interp(τ), τ; expression = Val(false))
-    f_second, _ = Symbolics.build_function(second_interp(τ), τ; expression = Val(false))
-    f_first_derivative, _ = Symbolics.build_function(
+    f_first = Symbolics.build_function(first_interp(τ), τ; expression = Val(false))
+    f_second = Symbolics.build_function(second_interp(τ), τ; expression = Val(false))
+    f_first_derivative = Symbolics.build_function(
         Symbolics.expand_derivatives(Symbolics.Differential(τ)(first_interp(τ))),
         τ; expression = Val(false)
     )
-    f_second_derivative, _ = Symbolics.build_function(
+    f_second_derivative = Symbolics.build_function(
         Symbolics.expand_derivatives(Symbolics.Differential(τ)(second_interp(τ))),
         τ; expression = Val(false)
     )
