@@ -46,7 +46,8 @@ f = build_function(A_matrix(τ), τ, expression = Val{false})
 @test f(1.0)[2] ≈ A_matrix(1.0)[2] # true
 ```
 
-To request only the in-place variant, pass `iip_config = (false, true)`; the
+For the fixed-shape symbolic arrays described above, pass
+`iip_config = (false, true)` to generate only the in-place variant; the
 generated function then writes into a caller-supplied output buffer.
 
 ```@example symbolics

@@ -111,6 +111,23 @@ struct SymbolicArray{N} <: _AbstractSymbolicArray{N}
     value::Symbolics.Arr{Num, N}
 end
 
+# Let the wrappers participate in symbolic dictionary lookup like
+# `Symbolics.Arr`, so rules keyed by an interpolation also match its backing
+# term when traversing a container or running a reusable Substituter.
+SymbolicUtils.unwrap(A::_AbstractSymbolicArray) = SymbolicUtils.unwrap(A.value)
+Base.hash(A::_AbstractSymbolicArray, h::UInt) = hash(SymbolicUtils.unwrap(A), h)
+function Base.isequal(A::_AbstractSymbolicArray, B::_AbstractSymbolicArray)
+    return isequal(SymbolicUtils.unwrap(A), SymbolicUtils.unwrap(B))
+end
+Base.isequal(A::_AbstractSymbolicArray, B::SymbolicUtils.BasicSymbolic) =
+    isequal(SymbolicUtils.unwrap(A), B)
+Base.isequal(B::SymbolicUtils.BasicSymbolic, A::_AbstractSymbolicArray) =
+    isequal(B, SymbolicUtils.unwrap(A))
+Base.isequal(A::_AbstractSymbolicArray, B::Symbolics.Arr) =
+    isequal(SymbolicUtils.unwrap(A), B)
+Base.isequal(B::Symbolics.Arr, A::_AbstractSymbolicArray) =
+    isequal(B, SymbolicUtils.unwrap(A))
+
 function _as_symbolic_array(value)
     value isa Symbolics.Arr && return value
     wrapped = Symbolics.wrap(value)
@@ -268,7 +285,10 @@ function _normalized_substitution_rules(rules)
         changed |= !(new_key === key) || !(new_value === value)
         normalized[new_key] = new_value
     end
-    return changed ? normalized : nothing
+    # Non-dictionary inputs may be single-pass iterators. Always hand back the
+    # materialized rules for them; an unchanged dictionary keeps its original
+    # mapping and metadata.
+    return changed || !(rules isa AbstractDict) ? normalized : nothing
 end
 
 function _wrap_substitution_value(value, A::SymbolicInterpolationArray)

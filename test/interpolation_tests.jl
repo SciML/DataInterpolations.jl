@@ -3202,6 +3202,10 @@ end
     interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0.0, 2.0])
     other = LinearInterpolation([2.0 3.0; 2.5 3.5], [0.0, 2.0])
 
+    # The wrappers follow the Symbolics.Arr key protocol for substitution.
+    @test isequal(interp(q), interp(q))
+    @test !isequal(interp(q), other(s))
+
     # Array-valued rules must not discard the caller's filter or the fixpoint
     # iteration in the ordinary substitution operations.
     filtered = Symbolics.substitute(
@@ -3225,6 +3229,62 @@ end
     f_replaced = Symbolics.build_function(replaced, q, s; expression = Val(false))
     @test f_replaced(1.0, 1.5) ≈ other(1.5)
 
+    # Rules keyed by an interpolation must also match while traversing a
+    # container or a reusable Substituter.
+    scaled_term = 2 * interp(q)
+    protected_filter = expr -> !isequal(expr, Symbolics.unwrap(scaled_term))
+    for fold in (Val(false), Val(true))
+        replaced_container = only(
+            Symbolics.substitute(
+                [scaled_term], Dict{Any, Any}(interp(q) => other(s)); fold = fold
+            )
+        )
+        f_container = Symbolics.build_function(
+            replaced_container, q, s; expression = Val(false)
+        )
+        @test f_container(1.0, 1.5) ≈ 2 .* other(1.5)
+
+        protected_container = only(
+            Symbolics.substitute(
+                [scaled_term], Dict{Any, Any}(interp(q) => other(s));
+                fold = fold, filterer = protected_filter
+            )
+        )
+        f_protected = Symbolics.build_function(
+            protected_container, q, s; expression = Val(false)
+        )
+        @test f_protected(1.0, 1.5) ≈ [1.0, 2.0]
+    end
+    for fold in (false, true)
+        substituter = SymbolicUtils.Substituter{fold}(
+            Dict{Any, Any}(interp(q) => other(s))
+        )
+        replaced_direct = substituter(scaled_term)
+        f_direct = Symbolics.build_function(
+            replaced_direct, q, s; expression = Val(false)
+        )
+        @test f_direct(1.0, 1.5) ≈ 2 .* other(1.5)
+
+        replaced_whole = substituter(interp(q))
+        f_whole = Symbolics.build_function(replaced_whole, q, s; expression = Val(false))
+        @test f_whole(1.0, 1.5) ≈ other(1.5)
+
+        replaced_container = only(substituter([scaled_term]))
+        f_container = Symbolics.build_function(
+            replaced_container, q, s; expression = Val(false)
+        )
+        @test f_container(1.0, 1.5) ≈ 2 .* other(1.5)
+
+        filtered_substituter = SymbolicUtils.Substituter{fold}(
+            Dict{Any, Any}(interp(q) => other(s)), protected_filter
+        )
+        protected_scaled = filtered_substituter(scaled_term)
+        f_protected = Symbolics.build_function(
+            protected_scaled, q, s; expression = Val(false)
+        )
+        @test f_protected(1.0, 1.5) ≈ [1.0, 2.0]
+    end
+
     fixed = Symbolics.fixpoint_sub(
         interp(q), Dict{Any, Any}(q => s, s => r, V => W)
     )
@@ -3244,6 +3304,25 @@ end
         fixed_scalar, q, s, r; expression = Val(false)
     )
     @test f_fixed_scalar(1.0, 1.5, 2.0) ≈ [1.0, 1.5]
+
+    # Rule collections are materialized before substitution so single-pass
+    # iterators are not consumed by normalization.
+    for rules in (
+            Dict(q => s),
+            [q => s],
+            Iterators.Stateful([q => s]),
+        )
+        leaf = Symbolics.substitute(interp(q), rules)
+        f_leaf = Symbolics.build_function(leaf, q, s; expression = Val(false))
+        @test f_leaf(1.0, 1.5) ≈ [0.75, 1.25]
+    end
+    iterative_fixpoint = Symbolics.fixpoint_sub(
+        interp(q), Iterators.Stateful([q => s, s => r])
+    )
+    f_iterative_fixpoint = Symbolics.build_function(
+        iterative_fixpoint, q, s, r; expression = Val(false)
+    )
+    @test f_iterative_fixpoint(1.0, 1.5, 2.0) ≈ [1.0, 1.5]
 end
 
 @testset "Symbolic interpolation whole-value fallbacks" begin
