@@ -33,6 +33,37 @@ function test_cached_index(A)
     return
 end
 
+mutable struct SearchProbeCountingVector{T} <: AbstractVector{T}
+    data::Vector{T}
+    reads::Int
+end
+
+Base.size(t::SearchProbeCountingVector) = size(t.data)
+Base.IndexStyle(::Type{<:SearchProbeCountingVector}) = IndexLinear()
+function Base.getindex(t::SearchProbeCountingVector, i::Int)
+    value = t.data[i]
+    t.reads += 1
+    return value
+end
+
+@testset "Reuse supplied search properties" begin
+    knots = collect(1.0:1024.0)
+    t = SearchProbeCountingVector(knots, 0)
+    u = sin.(knots)
+    props = FindFirstFunctions.SearchProperties(knots)
+    computed = @inferred LinearInterpolation(u, t)
+    default_reads = t.reads
+
+    t.reads = 0
+    reused = @inferred LinearInterpolation(u, t; search_properties = props)
+    @test default_reads - t.reads >= length(t)
+
+    queries = [first(knots), 3.25, 1022.5, last(knots)]
+    @test reused.(queries) == computed.(queries)
+    @test_throws ArgumentError LinearInterpolation(Float64[], Float64[]; search_properties = props)
+    @test_throws ArgumentError LinearInterpolation(u, reverse(knots); search_properties = props)
+end
+
 @testset "Linear Interpolation" begin
     test_interpolation_type(LinearInterpolation)
 
