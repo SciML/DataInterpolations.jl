@@ -7,6 +7,15 @@ using SciMLTesting, DataInterpolations, Test
 # would add nothing.
 using ChainRulesCore, Makie, Mooncake, Optim, SparseConnectivityTracer, Symbolics
 
+@testset "Symbolics spline solver extension" begin
+    ext = Base.get_extension(DataInterpolations, :DataInterpolationsSymbolicsExt)
+    @test ext !== nothing
+    @test parentmodule(DataInterpolations._spline_solve) === DataInterpolations
+    @test parentmodule(
+        DataInterpolations._spline_solve, Tuple{Matrix{Float64}, Vector{Symbolics.Num}}
+    ) === ext
+end
+
 # Names DataInterpolations owns and its own extensions use. ExplicitImports already
 # permits a package to use its own internals, but it decides "internal" via
 # `Base.moduleroot`, and an extension module's root is itself rather than the package
@@ -66,6 +75,8 @@ run_qa(
         all_explicit_imports_are_public = (;
             ignore = (
                 DATAINTERPOLATIONS_INTERNALS...,
+                # The Symbolics extension extends this package-owned private solver.
+                :_spline_solve,
                 # Mooncake's rule-authoring interface (`@from_chainrules`,
                 # `@zero_adjoint` and the contexts they dispatch on); not public in
                 # Mooncake.
