@@ -3117,6 +3117,10 @@ end
     f_nested_time = Symbolics.build_function(nested_time, q; expression = Val(false))
     @test f_nested_time(0.5) ≈ [0.5, 1.0]
 
+    scaled_nested = Symbolics.expand_derivatives(Dq(q^2) * interp(Dq(q^2)))
+    f_scaled_nested = Symbolics.build_function(scaled_nested, q; expression = Val(false))
+    @test f_scaled_nested(1.0) ≈ [2.0, 3.0]
+
     divided = interp(τ) / 2
     divided_derivative = Symbolics.expand_derivatives(Symbolics.Differential(τ)(divided))
     f_divided = Symbolics.build_function(divided, τ; expression = Val(false))
