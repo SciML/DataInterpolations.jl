@@ -1181,6 +1181,16 @@ struct CubicSpline{uType, tType, IType, pCacheType, hType, zType, T, propsType} 
     end
 end
 
+function _cubic_spline_tridiagonal(t)
+    n = length(t) - 1
+    h_zero = zero(t[begin + 1] - t[begin])
+    h = map(k -> k == 1 ? h_zero : t[k] - t[k - 1], 1:(n + 1))
+    dl = map(k -> k == n ? h_zero : h[k + 1], 1:n)
+    d_tmp = map(k -> k == n + 1 ? 2 * h[n + 1] : 2 * (h[k] + h[k + 1]), 1:(n + 1))
+    du = map(k -> k == 1 ? h_zero : h[k + 1], 1:n)
+    return h, Tridiagonal(dl, d_tmp, du)
+end
+
 Base.@constprop :aggressive function CubicSpline(
         u::AbstractVector{<:Number},
         t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
@@ -1198,11 +1208,7 @@ Base.@constprop :aggressive function CubicSpline(
     check_min_length(CubicSpline, t)
     t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t) - 1
-    h = vcat(0, map(k -> t[k + 1] - t[k], 1:(length(t) - 1)), 0)
-    dl = vcat(h[2:n], zero(eltype(h)))
-    d_tmp = 2 .* (h[1:(n + 1)] .+ h[2:(n + 2)])
-    du = vcat(zero(eltype(h)), h[3:(n + 1)])
-    tA = Tridiagonal(dl, d_tmp, du)
+    h, tA = _cubic_spline_tridiagonal(t)
 
     # zero for element type of d, which we don't know yet
     typed_zero = zero(
@@ -1218,12 +1224,12 @@ Base.@constprop :aggressive function CubicSpline(
     z = _spline_solve(tA, d)
     p = CubicSplineParameterCache(u, h, z, cache_parameters)
     A = CubicSpline(
-        u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, nothing, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
     I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
-        u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, I, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
@@ -1246,11 +1252,7 @@ Base.@constprop :aggressive function CubicSpline(
     check_min_length(CubicSpline, t)
     t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t) - 1
-    h = vcat(0, map(k -> t[k + 1] - t[k], 1:(length(t) - 1)), 0)
-    dl = vcat(h[2:n], zero(eltype(h)))
-    d_tmp = 2 .* (h[1:(n + 1)] .+ h[2:(n + 2)])
-    du = vcat(zero(eltype(h)), h[3:(n + 1)])
-    tA = Tridiagonal(dl, d_tmp, du)
+    h, tA = _cubic_spline_tridiagonal(t)
 
     # zero for element type of d, which we don't know yet
     ax = axes(u)[1:(end - 1)]
@@ -1261,20 +1263,20 @@ Base.@constprop :aggressive function CubicSpline(
 
     h_ = reshape(h, ones(Int64, N - 1)..., :)
     ax_h = axes(h_)[1:(end - 1)]
-    d = 6 * ((u[ax..., 3:(n + 1)] - u[ax..., 2:n]) ./ h_[ax_h..., 3:(n + 1)]) -
-        6 * ((u[ax..., 2:n] - u[ax..., 1:(n - 1)]) ./ h_[ax_h..., 2:n])
+    d = @. 6 * ((@view(u[ax..., 3:(n + 1)]) - @view(u[ax..., 2:n])) / @view(h_[ax_h..., 3:(n + 1)])) -
+        6 * ((@view(u[ax..., 2:n]) - @view(u[ax..., 1:(n - 1)])) / @view(h_[ax_h..., 2:n]))
     d = cat(typed_zero, d, typed_zero; dims = ndims(d))
     d_reshaped = reshape(d, prod(size(d)[1:(end - 1)]), :)
     z = (_spline_solve(tA, d_reshaped'))'
     z = reshape(z, size(u)...)
     p = CubicSplineParameterCache(u, h, z, cache_parameters)
     A = CubicSpline(
-        u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, nothing, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
     I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
-        u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, I, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
@@ -1295,11 +1297,7 @@ Base.@constprop :aggressive function CubicSpline(
     check_min_length(CubicSpline, t)
     t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t) - 1
-    h = vcat(0, map(k -> t[k + 1] - t[k], 1:(length(t) - 1)), 0)
-    dl = vcat(h[2:n], zero(eltype(h)))
-    d_tmp = 2 .* (h[1:(n + 1)] .+ h[2:(n + 2)])
-    du = vcat(zero(eltype(h)), h[3:(n + 1)])
-    tA = Tridiagonal(dl, d_tmp, du)
+    h, tA = _cubic_spline_tridiagonal(t)
     d_ = map(
         i -> i == 1 || i == n + 1 ? zeros(eltype(t), size(u[1])) :
             6(u[i + 1] - u[i]) / h[i + 1] - 6(u[i] - u[i - 1]) / h[i],
@@ -1311,12 +1309,12 @@ Base.@constprop :aggressive function CubicSpline(
 
     p = CubicSplineParameterCache(u, h, z, cache_parameters)
     A = CubicSpline(
-        u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, nothing, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
     I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
-        u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, I, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
