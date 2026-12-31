@@ -2312,6 +2312,46 @@ end
             u_test = reduce(hcat, A.(t_test))
             @test isapprox(u_test, f_test, atol = 1.0e-2)
         end
+
+        @testset "Vector-valued least squares" begin
+            t = collect(0.0:(1 / 256):1.0)
+            left(x) = max(1 - 2x, 0)
+            right(x) = max(2x - 1, 0)
+            middle(x) = 1 - left(x) - right(x)
+            basis = middle.(t)
+            norm_squared = sum(abs2, basis)
+            x = 3 / 8
+
+            for T in (Float64, Float32)
+                u = T[sin(i * t_j) + cos((i + 1) * t_j) for i in 1:4, t_j in t]
+                # With one free coefficient, each output is a scalar projection
+                # of the residual onto the middle hat function.
+                expected = map(axes(u, 1)) do i
+                    terms = (
+                        basis[j] * T(u[i, j] - left(t[j]) * u[i, 1] - right(t[j]) * u[i, end])
+                            for j in 2:(length(t) - 1)
+                    )
+                    rhs = T(foldl(+, terms; init = 0.0))
+                    T(rhs / norm_squared)
+                end
+                predicted = left(x) .* u[:, 1] .+ middle(x) .* expected .+ right(x) .* u[:, end]
+
+                for data in (u, map(collect, eachcol(u)), reshape(u, 2, 2, :))
+                    A = BSplineApprox(data, t, 1, 3, :Uniform)
+                    coeffs = A.c isa AbstractVector ? stack(A.c) : reshape(A.c, 4, :)
+                    if T === Float32
+                        @test coeffs[:, 2] == expected
+                    else
+                        @test coeffs[:, 2] ≈ expected rtol = 2eps(T)
+                    end
+                    @test vec(A(x)) ≈ predicted rtol = 8eps(T)
+
+                    A = BSplineApprox(data, t, 1, 2, :Uniform)
+                    @test vec(A(0.5)) == (Float64.(u[:, 1]) .+ u[:, end]) ./ 2
+                    @test_throws ArgumentError BSplineApprox(data, t, 1, 1, :Uniform)
+                end
+            end
+        end
     end
 end
 

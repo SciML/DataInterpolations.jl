@@ -1771,13 +1771,7 @@ function BSplineApprox(
         q[:, k] = u[k] - sc[k, 1] * u[1] - sc[k, h] * u[end]
     end
     Q = Matrix{T}(undef, dim, h - 2)
-    for i in 2:(h - 1)
-        s = zeros(T, dim)
-        for k in 2:(n - 1)
-            s = s + sc[k, i] .* q[:, k]
-        end
-        Q[:, i - 1] = s
-    end
+    bspline_approx_rhs!(Q, q, sc, zero(T))
     sc = sc[2:(end - 1), 2:(h - 1)]
     M = transpose(sc) * sc
     P = (M \ Q')'
@@ -1847,13 +1841,7 @@ function BSplineApprox(
             sc[k, h] * u[ax_u..., end]
     end
     Q = Array{T, N}(undef, size(u)[1:(end - 1)]..., h - 2)
-    for i in 2:(h - 1)
-        s = zeros(eltype(sc), size(u)[1:(end - 1)]...)
-        for k in 2:(n - 1)
-            s = s + sc[k, i] * q[ax_u..., k]
-        end
-        Q[ax_u..., i - 1] = s
-    end
+    bspline_approx_rhs!(Q, q, sc, zero(eltype(sc)))
     sc = sc[2:(end - 1), 2:(h - 1)]
     M = transpose(sc) * sc
     Q = reshape(Q, prod(size(u)[1:(end - 1)]), :)
@@ -1866,6 +1854,20 @@ function BSplineApprox(
         extrapolation_left, extrapolation_right, t_props
     )
 end
+
+function bspline_approx_rhs!(Q, q, sc, z)
+    channels = CartesianIndices(axes(q)[1:(end - 1)])
+    @inbounds for i in 2:(size(sc, 2) - 1), j in channels
+        # Let the sum widen with the knot weights before storing it in Q.
+        s = z
+        for k in 2:(size(sc, 1) - 1)
+            s = s + sc[k, i] * q[j, k]
+        end
+        Q[j, i - 1] = s
+    end
+    return Q
+end
+
 """
     CubicHermiteSpline(du, u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None, extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None, cache_parameters = false)
