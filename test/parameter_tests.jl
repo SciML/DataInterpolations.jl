@@ -254,6 +254,7 @@ end
         @test map(A -> length(A.p.slope), @inferred(build(LinearInterpolation, u, t))) == (0, 2)
         @test (@inferred evaluate(LinearInterpolation, u, t, 0.5)) === (1.5, 1.5)
         @test (@inferred evaluate(LinearInterpolation, u, t, 1.5)) === (3.0, 3.0)
+        @test (@inferred evaluate(LinearInterpolation, reverse(u), reverse(t), 1.5)) === (3.0, 3.0)
     end
 
     @testset "QuadraticInterpolation" begin
