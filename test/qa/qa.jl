@@ -48,6 +48,7 @@ run_qa(
                 :CubicHermiteSpline, :CubicSpline, :LagrangeInterpolation,
                 :LinearInterpolation, :LinearInterpolationIntInv,
                 :QuadraticInterpolation, :QuadraticSpline, :QuinticHermiteSpline,
+                :SmoothedLinearInterpolation,
             ),
         ),
         all_qualified_accesses_are_public = (;

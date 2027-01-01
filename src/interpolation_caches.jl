@@ -100,6 +100,91 @@ Base.@constprop :aggressive function LinearInterpolation(
 end
 
 """
+    SmoothedLinearInterpolation(
+    u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
+    extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
+    extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
+    cache_parameters = true, λ = 0.25)
+
+A linear interpolation method where a section around each data point is replaced by spline
+section to make the transition at the datapoint differentiable. The spline section is guaranteed
+to be in the convex hull of the boundary points of the spline and the original data point.
+
+# Arguments
+
+  - `u`: data points.
+  - `t`: time points.
+
+# Keywords
+
+  - `extrapolation`: The extrapolation type applied left and right of the data. Possible options
+    are `ExtrapolationType.None` (default), `ExtrapolationType.Constant`, `ExtrapolationType.Linear`
+    `ExtrapolationType.Extension`, `ExtrapolationType.Periodic` and `ExtrapolationType.Reflective`.
+  - `extrapolation_left`: The extrapolation type applied left of the data. See `extrapolation` for
+    the possible options. This keyword is ignored if `extrapolation != ExtrapolationType.None`.
+  - `extrapolation_right`: The extrapolation type applied right of the data. See `extrapolation` for
+    the possible options. This keyword is ignored if `extrapolation != ExtrapolationType.None`.
+  - `cache_parameters`: precompute parameters at initialization for faster interpolation
+    computations. Note: if activated, `u` and `t` should not be modified. Caching is mandatory
+    for this method and defaults to `true`.
+  - `search_properties`: a pre-built `FindFirstFunctions.SearchProperties` for `t`, used
+    to skip the construction-time knot probe or override its result (e.g. built with
+    `is_uniform = true`). Defaults to `nothing`, which probes `t` automatically.
+  - `λ`: The fraction of the interval on either side of each data point that is described by a spline section. Choose
+    in (0, 1.0], defaults to 0.25
+"""
+struct SmoothedLinearInterpolation{
+        uType, tType, pType, T, propsType,
+    } <:
+    AbstractInterpolation{T}
+    u::uType
+    t::tType
+    p::SmoothedLinearParameterCache{pType}
+    extrapolation_left::ExtrapolationType.T
+    extrapolation_right::ExtrapolationType.T
+    iguesser::Guesser{tType}
+    t_props::propsType
+    kind::FindFirstFunctions.StrategyKind
+    cache_parameters::Bool
+    @inline function SmoothedLinearInterpolation(
+            u, t, p, extrapolation_left, extrapolation_right,
+            cache_parameters, t_props,
+        )
+        kind = _resolve_strategy_kind(t, t_props)
+        return new{
+            typeof(u), typeof(t), typeof(p.slope),
+            eltype(u), typeof(t_props),
+        }(
+            u, t, p, extrapolation_left, extrapolation_right,
+            Guesser(t), t_props, kind, cache_parameters,
+        )
+    end
+end
+
+function SmoothedLinearInterpolation(
+        u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
+        extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
+        extrapolation_right::ExtrapolationType.T = ExtrapolationType.None,
+        cache_parameters = true, λ = 0.25,
+        search_properties::Union{Nothing, FindFirstFunctions.SearchProperties} = nothing
+    )
+    extrapolation_left,
+        extrapolation_right = munge_extrapolation(
+        extrapolation, extrapolation_left, extrapolation_right
+    )
+    u, t = munge_data(u, t)
+    check_min_length(SmoothedLinearInterpolation, t)
+    (zero(λ) < λ <= one(λ)) ||
+        throw(ArgumentError("`λ` must satisfy 0 < λ ≤ 1, got λ = $λ"))
+    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    p = SmoothedLinearParameterCache(u, t, λ, cache_parameters)
+    return SmoothedLinearInterpolation(
+        u, t, p, extrapolation_left,
+        extrapolation_right, cache_parameters, t_props
+    )
+end
+
+"""
     QuadraticInterpolation(u, t, mode = :Forward; extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation::ExtrapolationType.T = ExtrapolationType.None, extrapolation_right::ExtrapolationType.T = ExtrapolationType.None, 
         cache_parameters = false)
