@@ -290,6 +290,17 @@ function quadratic_spline_params(t::AbstractVector, sc::AbstractVector)
     return k, A
 end
 
+function check_sorted_t(u, t, sorted_arg_name = ("second", "t"))
+    if !issorted(t; by = ForwardDiff.value)
+        msg = "The $(sorted_arg_name[1]) argument (`$(sorted_arg_name[2])`), which is used for the interpolation domain, is not sorted."
+        if u isa AbstractVector && issorted(u)
+            msg *= "\nIt looks like the arguments `u` and `$(sorted_arg_name[2])` were inversed, make sure you used the arguments in the correct order."
+        end
+        throw(ArgumentError(msg))
+    end
+    return nothing
+end
+
 # helper function for data manipulation
 function munge_data(
         u::AbstractVector, t::AbstractVector;
@@ -300,24 +311,15 @@ function munge_data(
 
     Tu = nonmissingtype(eltype(u))
     Tt = nonmissingtype(eltype(t))
-
-    if Tu === eltype(u) && Tt === eltype(t)
-        if !issorted(check_sorted; by = ForwardDiff.value)
-            # there is likely an user error
-            msg = "The $(sorted_arg_name[1]) argument (`$(sorted_arg_name[2])`), which is used for the interpolation domain, is not sorted."
-            if issorted(u)
-                msg *= "\nIt looks like the arguments `u` and `$(sorted_arg_name[2])` were inversed, make sure you used the arguments in the correct order."
-            end
-            throw(ArgumentError(msg))
-        end
-
-        return u, t
+    if Tu !== eltype(u) || Tt !== eltype(t)
+        non_missing_mask = map((ui, ti) -> !ismissing(ui) && !ismissing(ti), u, t)
+        u = convert(AbstractVector{Tu}, u[non_missing_mask])
+        filtered_t = convert(AbstractVector{Tt}, t[non_missing_mask])
+        check_sorted = check_sorted === t ? filtered_t : check_sorted[non_missing_mask]
+        t = filtered_t
     end
 
-    non_missing_mask = map((ui, ti) -> !ismissing(ui) && !ismissing(ti), u, t)
-    u = convert(AbstractVector{Tu}, u[non_missing_mask])
-    t = convert(AbstractVector{Tt}, t[non_missing_mask])
-
+    check_sorted_t(u, check_sorted, sorted_arg_name)
     return u, t
 end
 
@@ -327,23 +329,15 @@ function munge_data(U::AbstractMatrix, t::AbstractVector)
 
     TU = nonmissingtype(eltype(U))
     Tt = nonmissingtype(eltype(t))
-    if TU === eltype(U) && Tt === eltype(t)
-        if !issorted(t; by = ForwardDiff.value)
-            throw(
-                ArgumentError(
-                    "The second argument (`t`), which is used for the interpolation domain, is not sorted."
-                )
-            )
-        end
-        return U, t
+    if TU !== eltype(U) || Tt !== eltype(t)
+        non_missing_mask = map(
+            (uis, ti) -> !any(ismissing, uis) && !ismissing(ti), eachcol(U), t
+        )
+        U = convert(AbstractMatrix{TU}, U[:, non_missing_mask])
+        t = convert(AbstractVector{Tt}, t[non_missing_mask])
     end
 
-    non_missing_mask = map(
-        (uis, ti) -> !any(ismissing, uis) && !ismissing(ti), eachcol(U), t
-    )
-    U = convert(AbstractMatrix{TU}, U[:, non_missing_mask])
-    t = convert(AbstractVector{Tt}, t[non_missing_mask])
-
+    check_sorted_t(U, t)
     return U, t
 end
 
@@ -353,23 +347,15 @@ function munge_data(U::AbstractArray{T, N}, t) where {T, N}
 
     TU = nonmissingtype(eltype(U))
     Tt = nonmissingtype(eltype(t))
-    if TU === eltype(U) && Tt === eltype(t)
-        if !issorted(t; by = ForwardDiff.value)
-            throw(
-                ArgumentError(
-                    "The second argument (`t`), which is used for the interpolation domain, is not sorted."
-                )
-            )
-        end
-        return U, t
+    if TU !== eltype(U) || Tt !== eltype(t)
+        non_missing_mask = map(
+            (uis, ti) -> !any(ismissing, uis) && !ismissing(ti), eachslice(U; dims = N), t
+        )
+        U = convert(AbstractArray{TU, N}, copy(selectdim(U, N, non_missing_mask)))
+        t = convert(AbstractVector{Tt}, t[non_missing_mask])
     end
 
-    non_missing_mask = map(
-        (uis, ti) -> !any(ismissing, uis) && !ismissing(ti), eachslice(U; dims = N), t
-    )
-    U = convert(AbstractArray{TU, N}, copy(selectdim(U, N, non_missing_mask)))
-    t = convert(AbstractVector{Tt}, t[non_missing_mask])
-
+    check_sorted_t(U, t)
     return U, t
 end
 
