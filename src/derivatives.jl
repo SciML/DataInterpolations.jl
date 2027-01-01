@@ -33,12 +33,17 @@ DataInterpolations.derivative(A, 2.5)
 5.0
 ```
 """
-function derivative(A, t, order = 1)
-    (order ∉ (1, 2)) && throw(DerivativeNotFoundError())
+@inline function derivative(A, t, order = 1)
+    order == 1 && return _derivative_of_order(A, t, Val(1))
+    order == 2 && return _derivative_of_order(A, t, Val(2))
+    throw(DerivativeNotFoundError())
+end
+
+function _derivative_of_order(A, t, ::Val{order}) where {order}
     if t < first(A.t)
-        _extrapolate_derivative_left(A, t, order)
+        _extrapolate_derivative_left(A, t, Val(order))
     elseif t > last(A.t)
-        _extrapolate_derivative_right(A, t, order)
+        _extrapolate_derivative_right(A, t, Val(order))
     else
         iguess = A.iguesser
         if order == 1
@@ -94,7 +99,7 @@ function _linear_extrapolation_derivative(A::ConstantInterpolation, t, idx, orde
     return dense ? convert(Array, z) : z
 end
 
-function _extrapolate_derivative_left(A, t, order)
+function _extrapolate_derivative_left(A, t, ::Val{order}) where {order}
     (; extrapolation_left) = A
     return if extrapolation_left == ExtrapolationType.None
         throw(LeftExtrapolationError())
@@ -130,7 +135,7 @@ function _extrapolate_derivative_left(A, t, order)
     end
 end
 
-function _extrapolate_derivative_right(A, t, order)
+function _extrapolate_derivative_right(A, t, ::Val{order}) where {order}
     (; extrapolation_right) = A
     return if extrapolation_right == ExtrapolationType.None
         throw(RightExtrapolationError())
@@ -166,7 +171,7 @@ function _extrapolate_derivative_right(A, t, order)
     end
 end
 
-function _extrapolate_derivative_right(A::SmoothedConstantInterpolation, t, order)
+function _extrapolate_derivative_right(A::SmoothedConstantInterpolation, t, ::Val)
     return if A.extrapolation_right == ExtrapolationType.None
         throw(RightExtrapolationError())
     elseif A.extrapolation_right in (
@@ -328,12 +333,11 @@ end
 # since ForwardDiff's `Dual` equality compares partials too so the node check misses
 # under nested AD. Use the exact second differentiation matrix there instead; off-node,
 # the generic nested-autodiff path already works.
-function derivative(A::LagrangeInterpolation, t::Number, order::Int = 1)
-    (order ∉ (1, 2)) && throw(DerivativeNotFoundError())
+function _derivative_of_order(A::LagrangeInterpolation, t::Number, ::Val{order}) where {order}
     if t < first(A.t)
-        return _extrapolate_derivative_left(A, t, order)
+        return _extrapolate_derivative_left(A, t, Val(order))
     elseif t > last(A.t)
-        return _extrapolate_derivative_right(A, t, order)
+        return _extrapolate_derivative_right(A, t, Val(order))
     end
     iguess = A.iguesser
     order == 1 && return _derivative(A, t, iguess)
