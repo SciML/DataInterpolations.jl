@@ -2944,6 +2944,25 @@ end
     @test_throws ArgumentError LinearInterpolation(1:3, 1:5)
 end
 
+struct CountingInterpolation{U, T, I} <: DataInterpolations.AbstractInterpolation{Float64}
+    u::U
+    t::T
+    iguesser::I
+    extrapolation_left::DataInterpolations.ExtrapolationType.T
+    extrapolation_right::DataInterpolations.ExtrapolationType.T
+    calls::Base.RefValue{Int}
+end
+
+function DataInterpolations._interpolate(A::CountingInterpolation, t::Number, iguess)
+    A.calls[] += 1
+    fraction = (t - first(A.t)) / (last(A.t) - first(A.t))
+    return @. (1 - fraction) * A.u[:, 1] + fraction * A.u[:, 2]
+end
+function DataInterpolations._derivative(A::CountingInterpolation, t::Number, iguess)
+    A.calls[] += 1
+    return (A.u[:, 2] - A.u[:, 1]) ./ (last(A.t) - first(A.t))
+end
+
 @testset "Symbolic interpolation" begin
     rng = StableRNG(50225)
 
@@ -3003,4 +3022,584 @@ end
     # the concrete shape of the data (not just its sign) and can't be resolved symbolically.
     @variables xm[1:2, 1:10]
     @test_throws Exception SmoothArcLengthInterpolation(collect(xm); m = 2)
+end
+
+@testset "Symbolic interpolation output shape" begin
+    # A vector- or array-valued interpolation called at symbolic time must keep the
+    # output shape of the numeric result so that its components can be indexed (#666).
+    @variables τ
+
+    interp = LinearInterpolation([1 2; 3 4; 5 6]', [0, 1, 2])
+    sym = interp(τ)
+    @test sym isa AbstractArray
+    @test size(sym) == output_size(interp) == (2,)
+    @test axes(sym) == (Base.OneTo(2),)
+    @test sym[2] isa Symbolics.Num
+    f = Symbolics.build_function(sym, τ; expression = Val{false})
+    @test f(0.5) == interp(0.5) == [2.0, 3.0]
+    @test f(0.5)[2] == 3.0
+    f_component = Symbolics.build_function(sym[2], τ; expression = Val{false})
+    @test f_component(0.5) == interp(0.5)[2] == 3.0
+    f_expression = Symbolics.build_function(sym, τ; expression = Val{true})
+    @test f_expression isa Expr
+    @test Base.invokelatest(Core.eval(@__MODULE__, f_expression), 0.5) ==
+        interp(0.5)
+
+    f_oop = Symbolics.build_function(
+        sym, τ; expression = Val(false), iip_config = (true, false)
+    )
+    @test f_oop(0.5) == interp(0.5)
+    out = similar(interp(0.5))
+    f_iip = Symbolics.build_function(
+        sym, τ; expression = Val(false), iip_config = (false, true)
+    )
+    f_iip(out, 0.5)
+    @test out == interp(0.5)
+    scaled_sym = 2 * sym
+    f_scaled_iip = Symbolics.build_function(
+        scaled_sym, τ; expression = Val(false), iip_config = (false, true)
+    )
+    f_scaled_iip(out, 0.5)
+    @test out == 2 .* interp(0.5)
+
+    tensor_interp = LinearInterpolation(reshape(collect(1.0:12.0), 2, 2, 3), [0.0, 1.0, 2.0])
+    tensor_sym = tensor_interp(τ)
+    @test size(tensor_sym) == output_size(tensor_interp) == (2, 2)
+    @test tensor_sym[1, 2] isa Symbolics.Num
+    f_tensor = Symbolics.build_function(tensor_sym, τ; expression = Val{false})
+    @test f_tensor(0.5) == tensor_interp(0.5)
+
+    svector_interp = LinearInterpolation(
+        [SVector(0.0, 0.0), SVector(2.0, 2.0)], [0.0, 2.0]
+    )
+    svector_sym = svector_interp(τ)
+    @test size(svector_sym) == (2,)
+    f_svector = Symbolics.build_function(svector_sym, τ; expression = Val{false})
+    @test f_svector(1.0) == svector_interp(1.0) == [1.0, 1.0]
+    f_svector_component = Symbolics.build_function(
+        svector_sym[2], τ; expression = Val{false}
+    )
+    @test f_svector_component(1.0) == 1.0
+
+    scalar_interp = LinearInterpolation([1.0, 2.0], [0.0, 1.0])
+    @test scalar_interp(τ) isa Symbolics.Num
+    f_scalar = Symbolics.build_function(
+        scalar_interp(τ), τ; expression = Val{false}
+    )
+    @test f_scalar(0.5) == scalar_interp(0.5)
+
+    @variables int_time::Int
+    integer_interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0, 2])
+    integer_sym = integer_interp(int_time)
+    @test integer_sym isa AbstractArray
+    @test Symbolics.SymbolicUtils.symtype(Symbolics.unwrap(integer_sym[1])) === Real
+    f_integer_component = Symbolics.build_function(
+        integer_sym[1], int_time; expression = Val{false}
+    )
+    @test f_integer_component(1) isa Float64
+    @test f_integer_component(1) ≈ 0.5
+    f_integer = Symbolics.build_function(integer_sym, int_time; expression = Val{false})
+    @test f_integer(1) ≈ [0.5, 1.0]
+end
+
+@testset "Symbolic interpolation differentiation" begin
+    @variables τ
+
+    interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0, 2])
+    derivative = Symbolics.expand_derivatives(Symbolics.Differential(τ)(interp(τ)))
+    f = Symbolics.build_function(derivative, τ; expression = Val(false))
+    @test f(1.0) ≈ [0.5, 0.5]
+
+    component_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(interp(τ)[2])
+    )
+    f_component = Symbolics.build_function(component_derivative, τ; expression = Val(false))
+    @test f_component(1.0) ≈ 0.5
+
+    scalar_interp = LinearInterpolation([0.0, 1.0], [0.0, 2.0])
+    scalar_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(scalar_interp(τ))
+    )
+    f_scalar = Symbolics.build_function(scalar_derivative, τ; expression = Val(false))
+    @test f_scalar(1.0) ≈ 0.5
+
+    quadratic_interp = QuadraticInterpolation(
+        [0.0 1.0 4.0; 0.0 3.0 12.0], [0.0, 1.0, 2.0]
+    )
+    D = Symbolics.Differential(τ)
+    first_derivative = Symbolics.expand_derivatives(D(quadratic_interp(τ)))
+    second_derivative = Symbolics.expand_derivatives(D(D(quadratic_interp(τ))))
+    f_first = Symbolics.build_function(first_derivative, τ; expression = Val(false))
+    @test f_first(1.0) ≈ [2.0, 6.0]
+    f_second = Symbolics.build_function(second_derivative, τ; expression = Val(false))
+    @test f_second(1.0) ≈ [2.0, 6.0]
+
+    component_first = Symbolics.expand_derivatives(D(quadratic_interp(τ)[2]))
+    component_second = Symbolics.expand_derivatives(D(D(quadratic_interp(τ)[2])))
+    f_component_first = Symbolics.build_function(component_first, τ; expression = Val(false))
+    @test f_component_first(1.0) ≈ 6.0
+    f_component_second = Symbolics.build_function(
+        component_second, τ; expression = Val(false)
+    )
+    @test f_component_second(1.0) ≈ 6.0
+
+    # Differentiating with respect to a different variable exercises the
+    # component-wise fallback of SymbolicInterpolationArray.
+    @variables ω
+    other_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(ω)(interp(τ))
+    )
+    f_other = Symbolics.build_function(other_derivative, τ; expression = Val(false))
+    @test f_other(1.0) == [0, 0]
+
+    # Fractional derivatives are rejected before the component fallback runs.
+    @test_throws ArgumentError Symbolics.Differential(τ, 3 // 2)(interp(τ))
+
+    scaled = 2 * interp(τ)
+    scaled_derivative = Symbolics.expand_derivatives(Symbolics.Differential(τ)(scaled))
+    f_scaled_derivative = Symbolics.build_function(
+        scaled_derivative, τ; expression = Val(false)
+    )
+    @test f_scaled_derivative(1.0) ≈ [1.0, 1.0]
+
+    right_scaled = interp(τ) * 2
+    f_right_scaled = Symbolics.build_function(right_scaled, τ; expression = Val(false))
+    @test f_right_scaled(1.0) ≈ [1.0, 2.0]
+
+    @variables q s
+    substituted = Symbolics.substitute(interp(s), Dict(s => q))
+    substituted_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(q)(substituted)
+    )
+    f_substituted = Symbolics.build_function(
+        substituted_derivative, q; expression = Val(false)
+    )
+    @test f_substituted(1.0) ≈ [0.5, 0.5]
+
+    folded = Symbolics.substitute(interp(s), Dict(s => q); fold = Val(true))
+    folded_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(q)(folded)
+    )
+    f_folded = Symbolics.build_function(
+        folded_derivative, q; expression = Val(false)
+    )
+    @test f_folded(1.0) ≈ [0.5, 0.5]
+
+    composed = quadratic_interp(2q)
+    composed_second = Symbolics.expand_derivatives(
+        Symbolics.Differential(q)(Symbolics.Differential(q)(composed))
+    )
+    f_composed_second = Symbolics.build_function(
+        composed_second, q; expression = Val(false)
+    )
+    @test f_composed_second(0.5) ≈ [8.0, 24.0]
+
+    Dq = Symbolics.Differential(q)
+    nested_product = Symbolics.expand_derivatives(Dq(q^2) * interp(q))
+    f_nested_product = Symbolics.build_function(
+        nested_product, q; expression = Val(false)
+    )
+    @test f_nested_product(0.5) ≈ [0.25, 0.75]
+
+    nested_time = Symbolics.expand_derivatives(interp(Dq(q^2)))
+    f_nested_time = Symbolics.build_function(nested_time, q; expression = Val(false))
+    @test f_nested_time(0.5) ≈ [0.5, 1.0]
+
+    scaled_nested = Symbolics.expand_derivatives(Dq(q^2) * interp(Dq(q^2)))
+    f_scaled_nested = Symbolics.build_function(scaled_nested, q; expression = Val(false))
+    @test f_scaled_nested(1.0) ≈ [2.0, 3.0]
+
+    divided = interp(τ) / 2
+    divided_derivative = Symbolics.expand_derivatives(Symbolics.Differential(τ)(divided))
+    f_divided = Symbolics.build_function(divided, τ; expression = Val(false))
+    f_divided_derivative = Symbolics.build_function(
+        divided_derivative, τ; expression = Val(false)
+    )
+    @test f_divided(1.0) ≈ [0.25, 0.5]
+    @test f_divided_derivative(1.0) ≈ [0.25, 0.25]
+
+    chained = 2 * (3 * interp(τ))
+    chained_derivative = Symbolics.expand_derivatives(Symbolics.Differential(τ)(chained))
+    f_chained = Symbolics.build_function(chained, τ; expression = Val(false))
+    f_chained_derivative = Symbolics.build_function(
+        chained_derivative, τ; expression = Val(false)
+    )
+    @test f_chained(1.0) ≈ [3.0, 6.0]
+    @test f_chained_derivative(1.0) ≈ [3.0, 3.0]
+
+    weighted = interp(τ) / (1 + τ)
+    weighted_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(weighted)
+    )
+    f_weighted = Symbolics.build_function(weighted, τ; expression = Val(false))
+    f_weighted_derivative = Symbolics.build_function(
+        weighted_derivative, τ; expression = Val(false)
+    )
+    @test f_weighted(1.0) ≈ [0.25, 0.5]
+    @test f_weighted_derivative(1.0) ≈ [0.125, 0.0]
+
+    scaled_weighted = (2 * interp(τ)) / (1 + τ)
+    scaled_weighted_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(scaled_weighted)
+    )
+    f_scaled_weighted = Symbolics.build_function(
+        scaled_weighted, τ; expression = Val(false)
+    )
+    f_scaled_weighted_derivative = Symbolics.build_function(
+        scaled_weighted_derivative, τ; expression = Val(false)
+    )
+    @test f_scaled_weighted(1.0) ≈ [0.5, 1.0]
+    @test f_scaled_weighted_derivative(1.0) ≈ [0.25, 0.0]
+
+    x = interp(q)
+    y = interp(s)
+    for fold in (Val(false), Val(true))
+        whole = Symbolics.substitute(x, Dict(x => y); fold = fold)
+        f_whole = Symbolics.build_function(whole, q, s; expression = Val(false))
+        @test f_whole(1.0, 1.5) ≈ [0.75, 1.25]
+
+        scaled = Symbolics.substitute(2 * x, Dict(x => y); fold = fold)
+        f_scaled = Symbolics.build_function(scaled, q, s; expression = Val(false))
+        @test f_scaled(1.0, 1.5) ≈ [1.5, 2.5]
+
+        leaf = Symbolics.substitute(x, Dict(q => s); fold = fold)
+        f_leaf = Symbolics.build_function(leaf, q, s; expression = Val(false))
+        @test f_leaf(1.0, 1.5) ≈ [0.75, 1.25]
+    end
+end
+
+@testset "Symbolic interpolation substitution options" begin
+    @variables q s r V[1:2] W[1:2]
+    interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0.0, 2.0])
+    other = LinearInterpolation([2.0 3.0; 2.5 3.5], [0.0, 2.0])
+
+    # The wrappers follow the Symbolics.Arr key protocol for substitution.
+    @test isequal(interp(q), interp(q))
+    @test !isequal(interp(q), other(s))
+
+    # Array-valued rules must not discard the caller's filter or the fixpoint
+    # iteration in the ordinary substitution operations.
+    filtered = Symbolics.substitute(
+        interp(q), Dict{Any, Any}(q => s, V => W); filterer = Returns(false)
+    )
+    f_filtered = Symbolics.build_function(filtered, q, s; expression = Val(false))
+    @test f_filtered(1.0, 1.5) ≈ [0.5, 1.0]
+
+    filtered_wrapper = Symbolics.substitute(
+        interp(q), Dict{Any, Any}(q => s, other(s) => 2 * interp(s));
+        filterer = Returns(false)
+    )
+    f_filtered_wrapper = Symbolics.build_function(
+        filtered_wrapper, q, s; expression = Val(false)
+    )
+    @test f_filtered_wrapper(1.0, 1.5) ≈ [0.5, 1.0]
+
+    replaced = Symbolics.substitute(
+        interp(q), Dict{Any, Any}(interp(q) => other(s))
+    )
+    f_replaced = Symbolics.build_function(replaced, q, s; expression = Val(false))
+    @test f_replaced(1.0, 1.5) ≈ other(1.5)
+
+    # Rules keyed by an interpolation must also match while traversing a
+    # container or a reusable Substituter.
+    scaled_term = 2 * interp(q)
+    protected_filter = expr -> !isequal(expr, Symbolics.unwrap(scaled_term))
+    for fold in (Val(false), Val(true))
+        replaced_container = only(
+            Symbolics.substitute(
+                [scaled_term], Dict{Any, Any}(interp(q) => other(s)); fold = fold
+            )
+        )
+        f_container = Symbolics.build_function(
+            replaced_container, q, s; expression = Val(false)
+        )
+        @test f_container(1.0, 1.5) ≈ 2 .* other(1.5)
+
+        protected_container = only(
+            Symbolics.substitute(
+                [scaled_term], Dict{Any, Any}(interp(q) => other(s));
+                fold = fold, filterer = protected_filter
+            )
+        )
+        f_protected = Symbolics.build_function(
+            protected_container, q, s; expression = Val(false)
+        )
+        @test f_protected(1.0, 1.5) ≈ [1.0, 2.0]
+    end
+    for fold in (false, true)
+        substituter = SymbolicUtils.Substituter{fold}(
+            Dict{Any, Any}(interp(q) => other(s))
+        )
+        replaced_direct = substituter(scaled_term)
+        f_direct = Symbolics.build_function(
+            replaced_direct, q, s; expression = Val(false)
+        )
+        @test f_direct(1.0, 1.5) ≈ 2 .* other(1.5)
+
+        replaced_whole = substituter(interp(q))
+        f_whole = Symbolics.build_function(replaced_whole, q, s; expression = Val(false))
+        @test f_whole(1.0, 1.5) ≈ other(1.5)
+
+        replaced_container = only(substituter([scaled_term]))
+        f_container = Symbolics.build_function(
+            replaced_container, q, s; expression = Val(false)
+        )
+        @test f_container(1.0, 1.5) ≈ 2 .* other(1.5)
+
+        filtered_substituter = SymbolicUtils.Substituter{fold}(
+            Dict{Any, Any}(interp(q) => other(s)), protected_filter
+        )
+        protected_scaled = filtered_substituter(scaled_term)
+        f_protected = Symbolics.build_function(
+            protected_scaled, q, s; expression = Val(false)
+        )
+        @test f_protected(1.0, 1.5) ≈ [1.0, 2.0]
+    end
+
+    fixed = Symbolics.fixpoint_sub(
+        interp(q), Dict{Any, Any}(q => s, s => r, V => W)
+    )
+    f_fixed = Symbolics.build_function(fixed, q, s, r; expression = Val(false))
+    @test f_fixed(1.0, 1.5, 2.0) ≈ [1.0, 1.5]
+
+    fixed_wrapper = Symbolics.fixpoint_sub(
+        interp(q), Dict{Any, Any}(q => s, s => r, other(r) => 2 * interp(r))
+    )
+    f_fixed_wrapper = Symbolics.build_function(
+        fixed_wrapper, q, s, r; expression = Val(false)
+    )
+    @test f_fixed_wrapper(1.0, 1.5, 2.0) ≈ [1.0, 1.5]
+
+    fixed_scalar = Symbolics.fixpoint_sub(interp(q), Dict(q => s, s => r))
+    f_fixed_scalar = Symbolics.build_function(
+        fixed_scalar, q, s, r; expression = Val(false)
+    )
+    @test f_fixed_scalar(1.0, 1.5, 2.0) ≈ [1.0, 1.5]
+
+    # Rule collections are materialized before substitution so single-pass
+    # iterators are not consumed by normalization.
+    for rules in (
+            Dict(q => s),
+            [q => s],
+            Iterators.Stateful([q => s]),
+        )
+        leaf = Symbolics.substitute(interp(q), rules)
+        f_leaf = Symbolics.build_function(leaf, q, s; expression = Val(false))
+        @test f_leaf(1.0, 1.5) ≈ [0.75, 1.25]
+    end
+    iterative_fixpoint = Symbolics.fixpoint_sub(
+        interp(q), Iterators.Stateful([q => s, s => r])
+    )
+    f_iterative_fixpoint = Symbolics.build_function(
+        iterative_fixpoint, q, s, r; expression = Val(false)
+    )
+    @test f_iterative_fixpoint(1.0, 1.5, 2.0) ≈ [1.0, 1.5]
+end
+
+@testset "Symbolic interpolation whole-value fallbacks" begin
+    @variables τ
+
+    offset_interp = LinearInterpolation(
+        [OffsetArray([0.0, 0.5], 2:3), OffsetArray([1.0, 1.5], 2:3)], [0.0, 2.0]
+    )
+    @test offset_interp(τ) isa Symbolics.Num
+    for checkbounds in (false, true)
+        generated = Symbolics.build_function(
+            offset_interp(τ), τ; expression = Val(false), checkbounds = checkbounds
+        )
+        f_offset = generated isa Tuple ? first(generated) : generated
+        offset_values = f_offset(1.0)
+        @test axes(offset_values) == (2:3,)
+        @test collect(offset_values) ≈ [0.5, 1.0]
+    end
+
+    ragged_interp = ConstantInterpolation([[1.0], [2.0, 3.0, 4.0]], [0.0, 2.0])
+    @test ragged_interp(τ) isa Symbolics.Num
+    generated = Symbolics.build_function(ragged_interp(τ), τ; expression = Val(false))
+    f_ragged = generated isa Tuple ? first(generated) : generated
+    @test f_ragged(2.0) == ragged_interp(2.0) == [2.0, 3.0, 4.0]
+
+    reversed_ragged = ConstantInterpolation([[2.0, 3.0, 4.0], [1.0]], [0.0, 2.0])
+    generated = Symbolics.build_function(reversed_ragged(τ), τ; expression = Val(false))
+    f_reversed = generated isa Tuple ? first(generated) : generated
+    @test f_reversed(2.0) == reversed_ragged(2.0) == [1.0]
+
+    zero_dim_interp = LinearInterpolation([fill(0.0), fill(1.0)], [0.0, 2.0])
+    @test zero_dim_interp(τ) isa Symbolics.Num
+    generated = Symbolics.build_function(zero_dim_interp(τ), τ; expression = Val(false))
+    f_zero_dim = generated isa Tuple ? first(generated) : generated
+    @test f_zero_dim(1.0) == fill(0.5)
+
+    empty_interp = LinearInterpolation(ones(0, 2), [0.0, 2.0])
+    @test empty_interp(τ) isa Symbolics.Num
+    generated = Symbolics.build_function(empty_interp(τ), τ; expression = Val(false))
+    f_empty = generated isa Tuple ? first(generated) : generated
+    empty_values = f_empty(1.0)
+    @test empty_values isa Vector{Float64}
+    @test isempty(empty_values)
+    @test_throws DataInterpolations.RightExtrapolationError f_empty(3.0)
+    @test_throws DataInterpolations.RightExtrapolationError empty_interp(3.0)
+
+    # An abstractly typed sample array cannot prove a common static shape, so it
+    # keeps the whole-value fallback as well.
+    abstract_values = ConstantInterpolation(Any[[1.0, 2.0], [3.0, 4.0]], [0.0, 1.0])
+    @test abstract_values(τ) isa Symbolics.Num
+    generated = Symbolics.build_function(abstract_values(τ), τ; expression = Val(false))
+    f_abstract = generated isa Tuple ? first(generated) : generated
+    @test f_abstract(0.5) == abstract_values(0.5) == [1.0, 2.0]
+
+    complex_interp = LinearInterpolation([im 2 + 2im; 1.0 3.0], [0.0, 2.0])
+    @test complex_interp(τ) isa Symbolics.Num
+    generated = Symbolics.build_function(complex_interp(τ), τ; expression = Val(false))
+    f_complex = generated isa Tuple ? first(generated) : generated
+    expected_complex = complex_interp(1.0)
+    @test expected_complex == [1.0 + 1.5im, 2.0]
+    @test f_complex(1.0) ≈ expected_complex
+end
+
+@testset "Symbolic interpolation input arguments" begin
+    @variables τ σ
+    interp = LinearInterpolation([0.0 1.0; 0.5 1.5], [0, 2])
+
+    @variables raw_string::String
+    @test_throws AssertionError interp(raw_string)
+
+    @variables times[1:2]
+    @test_throws AssertionError interp(Symbolics.unwrap(times))
+    times_batch = interp(times)
+    generated_times_batch = Symbolics.build_function(times_batch, times; expression = Val(false))
+    f_times_batch = generated_times_batch isa Tuple ? first(generated_times_batch) :
+        generated_times_batch
+    @test f_times_batch([1.0, 2.0]) ≈ [0.5 1.0; 1.0 1.5]
+
+    batch = interp([τ, σ])
+    @test size(batch) == (2, 2)
+    generated_batch = Symbolics.build_function(batch, τ, σ; expression = Val(false))
+    f_batch = generated_batch isa Tuple ? first(generated_batch) : generated_batch
+    @test f_batch(1.0, 2.0) ≈ [0.5 1.0; 1.0 1.5]
+
+    scalar_interp = LinearInterpolation([0.0, 0.5], [0, 2])
+    scalar_batch = scalar_interp([τ, σ])
+    @test scalar_batch isa AbstractVector
+    generated_scalar_batch = Symbolics.build_function(
+        scalar_batch, τ, σ; expression = Val(false)
+    )
+    f_scalar_batch = generated_scalar_batch isa Tuple ? first(generated_scalar_batch) :
+        generated_scalar_batch
+    @test f_scalar_batch(1.0, 2.0) ≈ [0.25, 0.5]
+
+    scalar_times_batch = scalar_interp(times)
+    @test scalar_times_batch isa AbstractVector
+    generated_scalar_times_batch = Symbolics.build_function(
+        scalar_times_batch, times; expression = Val(false)
+    )
+    f_scalar_times_batch = generated_scalar_times_batch isa Tuple ?
+        first(generated_scalar_times_batch) : generated_scalar_times_batch
+    @test f_scalar_times_batch([1.0, 2.0]) ≈ [0.25, 0.5]
+end
+
+@testset "Symbolic interpolation evaluates the whole array once" begin
+    @variables τ
+    u = [0.0 1.0; 2.0 3.0]
+    t = [0.0, 2.0]
+    calls = Ref(0)
+    counted = CountingInterpolation(
+        u, t, FindFirstFunctions.Guesser(t),
+        DataInterpolations.ExtrapolationType.None,
+        DataInterpolations.ExtrapolationType.None, calls
+    )
+    counted_symbol = counted(τ)
+    @test size(counted_symbol) == (2,)
+    f_counted = Symbolics.build_function(counted_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_counted(1.0) == [0.5, 2.5]
+    @test calls[] == 1
+
+    scaled_symbol = 2 * counted(τ)
+    @test size(scaled_symbol) == (2,)
+    f_scaled = Symbolics.build_function(scaled_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_scaled(1.0) == [1.0, 5.0]
+    @test calls[] == 1
+
+    weighted_symbol = cos(τ) * counted(τ)
+    f_weighted = Symbolics.build_function(weighted_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_weighted(1.0) ≈ cos(1.0) .* [0.5, 2.5]
+    @test calls[] == 1
+
+    divided_symbol = counted(τ) / 2
+    f_divided = Symbolics.build_function(divided_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_divided(1.0) == [0.25, 1.25]
+    @test calls[] == 1
+
+    chained_symbol = 2 * (3 * counted(τ))
+    f_chained = Symbolics.build_function(chained_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_chained(1.0) == [3.0, 15.0]
+    @test calls[] == 1
+
+    divided_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(divided_symbol)
+    )
+    f_divided_derivative = Symbolics.build_function(
+        divided_derivative, τ; expression = Val(false)
+    )
+    calls[] = 0
+    @test f_divided_derivative(1.0) ≈ [0.25, 0.25]
+    @test calls[] == 1
+
+    chained_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(chained_symbol)
+    )
+    f_chained_derivative = Symbolics.build_function(
+        chained_derivative, τ; expression = Val(false)
+    )
+    calls[] = 0
+    @test f_chained_derivative(1.0) ≈ [3.0, 3.0]
+    @test calls[] == 1
+
+    weighted_symbol = counted(τ) / (1 + τ)
+    f_weighted = Symbolics.build_function(weighted_symbol, τ; expression = Val(false))
+    calls[] = 0
+    @test f_weighted(1.0) == [0.25, 1.25]
+    @test calls[] == 1
+
+    weighted_symbol_derivative = Symbolics.expand_derivatives(
+        Symbolics.Differential(τ)(weighted_symbol)
+    )
+    f_weighted_derivative = Symbolics.build_function(
+        weighted_symbol_derivative, τ; expression = Val(false)
+    )
+    calls[] = 0
+    @test f_weighted_derivative(1.0) ≈ [0.125, -0.375]
+    # The quotient rule uses both the value and the derivative of the
+    # interpolation; each is evaluated once.
+    @test calls[] == 2
+end
+
+@testset "Symbolic interpolation keeps distinct instances" begin
+    @variables τ
+    t = [0.0, 1.0]
+    u = [1.0 2.0; 3.0 4.0]
+    first_interp = LinearInterpolation(copy(u), t)
+    second_interp = LinearInterpolation(copy(u), t)
+    f_first = Symbolics.build_function(first_interp(τ), τ; expression = Val(false))
+    f_second = Symbolics.build_function(second_interp(τ), τ; expression = Val(false))
+    f_first_derivative = Symbolics.build_function(
+        Symbolics.expand_derivatives(Symbolics.Differential(τ)(first_interp(τ))),
+        τ; expression = Val(false)
+    )
+    f_second_derivative = Symbolics.build_function(
+        Symbolics.expand_derivatives(Symbolics.Differential(τ)(second_interp(τ))),
+        τ; expression = Val(false)
+    )
+
+    second_interp.u[1, 2] += 10.0
+
+    @test f_first(0.5) == first_interp(0.5) == [1.5, 3.5]
+    @test f_second(0.5) == second_interp(0.5) == [6.5, 3.5]
+    @test f_first_derivative(0.5) ≈ [1.0, 1.0]
+    @test f_second_derivative(0.5) ≈ [11.0, 1.0]
 end
