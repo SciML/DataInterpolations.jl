@@ -421,6 +421,14 @@ end
         @test DataInterpolations.derivative(A, t_eval) ≈ -3.0
         @test DataInterpolations.derivative(A, t_eval, 2) ≈ 2.0
     end
+    A = QuadraticInterpolation(
+        [0.0 1.0 9.0; 0.0 2.0 18.0], [0.0, 1.0, 3.0];
+        extrapolation = ExtrapolationType.Reflective
+    )
+    for t_eval in (-1.5, 4.5)
+        @test DataInterpolations.derivative(A, t_eval) ≈ [-3.0, -6.0]
+        @test DataInterpolations.derivative(A, t_eval, 2) ≈ [2.0, 4.0]
+    end
 
     #Matrix u tests
     u = [1.0 3.0 2.0; 1.0 3.0 2.0]

@@ -52,11 +52,16 @@ function derivative(A, t, order = 1)
     end
 end
 
-# Zero of the `order`-th derivative's value type, shaped like data point `idx`.
+# Sample that the value is extrapolated from at the boundary knot `idx`.
+_boundary_sample(A, idx) = idx == 1 ? _first(A.u) : _last(A.u)
+
+# Zero of the `order`-th derivative's value type, shaped like the sample at knot `idx`.
 function _zero_derivative(A, idx, order)
-    uᵢ = _u_view(A.u, idx)
+    uᵢ = _boundary_sample(A, idx)
     t₁ = oneunit(first(A.t))
-    return (order == 1) ? @.(zero(uᵢ / t₁)) : @.(zero(uᵢ / t₁^2))
+    order == 1 && return @. zero(uᵢ / t₁)
+    t₁² = t₁^2
+    return @. zero(uᵢ / t₁²)
 end
 
 function _linear_extrapolation_derivative(A, t, idx, order)
@@ -78,7 +83,7 @@ end
 # Unitful knots, get their own zero so they keep their units.
 function _linear_extrapolation_derivative(A::ConstantInterpolation, t, idx, order)
     order == 1 || return _zero_derivative(A, idx, order)
-    uᵢ = _u_view(A.u, idx)
+    uᵢ = _boundary_sample(A, idx)
     t₁ = oneunit(first(A.t))
     dense = A.u isa Union{AbstractMatrix, AbstractVector{<:AbstractVector}}
     z = if !(t₁ isa Real)
@@ -107,7 +112,7 @@ end
 # `_derivative` drops the units of `t` and ForwardDiff cannot differentiate in `t`, so
 # return the zero directly.
 function _extension_derivative(A::ConstantInterpolation, t, idx, order)
-    oneunit(first(A.t)) isa Real &&
+    first(A.t) isa Real &&
         return @invoke _extension_derivative(A::Any, t, idx, order)
     return _zero_derivative(A, idx, order)
 end
@@ -134,11 +139,11 @@ function _extrapolate_derivative_left(A, t, order)
         # extrapolation_left == ExtrapolationType.Reflective
         t_, n = transformation_reflective(A, t)
         sign = isodd(n) ? -1 : 1
-        # `t_` moves with slope `sign`, so each derivative order adds a factor `sign`.
+        # `t_` moves with slope `sign`, which cancels in the second derivative.
         (order == 1) ? sign * _derivative(A, t_, A.iguesser) :
-            sign * ForwardDiff.derivative(
+            ForwardDiff.derivative(
                 t -> begin
-                    sign * _derivative(A, t, A.iguesser)
+                    _derivative(A, t, A.iguesser)
                 end, t_
             )
     end
@@ -166,11 +171,11 @@ function _extrapolate_derivative_right(A, t, order)
         # extrapolation_right == ExtrapolationType.Reflective
         t_, n = transformation_reflective(A, t)
         sign = iseven(n) ? -1 : 1
-        # `t_` moves with slope `sign`, so each derivative order adds a factor `sign`.
+        # `t_` moves with slope `sign`, which cancels in the second derivative.
         (order == 1) ? sign * _derivative(A, t_, A.iguesser) :
-            sign * ForwardDiff.derivative(
+            ForwardDiff.derivative(
                 t -> begin
-                    sign * _derivative(A, t, A.iguesser)
+                    _derivative(A, t, A.iguesser)
                 end, t_
             )
     end
