@@ -86,7 +86,7 @@ Base.@constprop :aggressive function LinearInterpolation(
     )
     u, t = munge_data(u, t)
     check_min_length(LinearInterpolation, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     p = LinearParameterCache(u, t, cache_parameters)
     A = LinearInterpolation(
         u, t, nothing, p, extrapolation_left,
@@ -181,7 +181,7 @@ Base.@constprop :aggressive function QuadraticInterpolation(
     u, t = munge_data(u, t)
     check_no_duplicate_t(QuadraticInterpolation, t)
     check_min_length(QuadraticInterpolation, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     p = @inline QuadraticParameterCache(u, t, cache_parameters, mode)
     A = QuadraticInterpolation(
         u, t, nothing, p, mode, extrapolation_left,
@@ -280,7 +280,7 @@ function LagrangeInterpolation(
     if n != length(t) - 1
         error("Currently only n=length(t) - 1 is supported")
     end
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     return LagrangeInterpolation(u, t, n, extrapolation_left, extrapolation_right, t_props)
 end
 
@@ -609,7 +609,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
     check_no_duplicate_t(AkimaInterpolation, t)
     check_min_length(AkimaInterpolation, t)
     check_akima_tol(tol)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t)
     T = _akima_coefficient_type(u, t)
     b = Vector{T}(undef, n)
@@ -648,7 +648,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
     check_no_duplicate_t(AkimaInterpolation, t)
     check_min_length(AkimaInterpolation, t)
     check_akima_tol(tol)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t)
     dims = size(u)[1:(end - 1)]
     S = _akima_coefficient_type(u, t)
@@ -693,7 +693,7 @@ Base.@constprop :aggressive function AkimaInterpolation(
     check_no_duplicate_t(AkimaInterpolation, t)
     check_min_length(AkimaInterpolation, t)
     check_akima_tol(tol)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t)
     dim = length(u[1])
     S = _akima_coefficient_type(Iterators.flatten(u), t)
@@ -804,7 +804,7 @@ Base.@constprop :aggressive function ConstantInterpolation(
         extrapolation, extrapolation_left, extrapolation_right
     )
     u, t = munge_data(u, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     A = ConstantInterpolation(
         u, t, nothing, dir, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
@@ -899,7 +899,7 @@ Base.@constprop :aggressive function SmoothedConstantInterpolation(
     )
     u, t = munge_data(u, t)
     check_min_length(SmoothedConstantInterpolation, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     p = @inline SmoothedConstantParameterCache(
         u, t, cache_parameters, d_max, extrapolation_left, extrapolation_right
     )
@@ -1008,7 +1008,7 @@ Base.@constprop :aggressive function QuadraticSpline(
         extrapolation, extrapolation_left, extrapolation_right
     )
     u, t = munge_data(u, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
 
     n = length(t)
     dtype_sc = typeof(one(eltype(t)) / one(eltype(t)))
@@ -1042,7 +1042,7 @@ Base.@constprop :aggressive function QuadraticSpline(
         extrapolation, extrapolation_left, extrapolation_right
     )
     u, t = munge_data(u, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
 
     n = length(t)
     dtype_sc = typeof(one(eltype(t)) / one(eltype(t)))
@@ -1084,7 +1084,7 @@ Base.@constprop :aggressive function QuadraticSpline(
         extrapolation, extrapolation_left, extrapolation_right
     )
     u, t = munge_data(u, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
 
     n = length(t)
     dtype_sc = typeof(one(eltype(t)) / one(eltype(t)))
@@ -1181,6 +1181,16 @@ struct CubicSpline{uType, tType, IType, pCacheType, hType, zType, T, propsType} 
     end
 end
 
+function _cubic_spline_tridiagonal(t)
+    n = length(t) - 1
+    h_zero = zero(t[begin + 1] - t[begin])
+    h = map(k -> k == 1 ? h_zero : t[k] - t[k - 1], 1:(n + 1))
+    dl = map(k -> k == n ? h_zero : h[k + 1], 1:n)
+    d_tmp = map(k -> k == n + 1 ? 2 * h[n + 1] : 2 * (h[k] + h[k + 1]), 1:(n + 1))
+    du = map(k -> k == 1 ? h_zero : h[k + 1], 1:n)
+    return h, Tridiagonal(dl, d_tmp, du)
+end
+
 Base.@constprop :aggressive function CubicSpline(
         u::AbstractVector{<:Number},
         t; extrapolation::ExtrapolationType.T = ExtrapolationType.None,
@@ -1196,13 +1206,9 @@ Base.@constprop :aggressive function CubicSpline(
     u, t = munge_data(u, t)
     check_no_duplicate_t(CubicSpline, t)
     check_min_length(CubicSpline, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t) - 1
-    h = vcat(0, map(k -> t[k + 1] - t[k], 1:(length(t) - 1)), 0)
-    dl = vcat(h[2:n], zero(eltype(h)))
-    d_tmp = 2 .* (h[1:(n + 1)] .+ h[2:(n + 2)])
-    du = vcat(zero(eltype(h)), h[3:(n + 1)])
-    tA = Tridiagonal(dl, d_tmp, du)
+    h, tA = _cubic_spline_tridiagonal(t)
 
     # zero for element type of d, which we don't know yet
     typed_zero = zero(
@@ -1218,12 +1224,12 @@ Base.@constprop :aggressive function CubicSpline(
     z = _spline_solve(tA, d)
     p = CubicSplineParameterCache(u, h, z, cache_parameters)
     A = CubicSpline(
-        u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, nothing, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
     I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
-        u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, I, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
@@ -1244,13 +1250,9 @@ Base.@constprop :aggressive function CubicSpline(
     u, t = munge_data(u, t)
     check_no_duplicate_t(CubicSpline, t)
     check_min_length(CubicSpline, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t) - 1
-    h = vcat(0, map(k -> t[k + 1] - t[k], 1:(length(t) - 1)), 0)
-    dl = vcat(h[2:n], zero(eltype(h)))
-    d_tmp = 2 .* (h[1:(n + 1)] .+ h[2:(n + 2)])
-    du = vcat(zero(eltype(h)), h[3:(n + 1)])
-    tA = Tridiagonal(dl, d_tmp, du)
+    h, tA = _cubic_spline_tridiagonal(t)
 
     # zero for element type of d, which we don't know yet
     ax = axes(u)[1:(end - 1)]
@@ -1261,20 +1263,20 @@ Base.@constprop :aggressive function CubicSpline(
 
     h_ = reshape(h, ones(Int64, N - 1)..., :)
     ax_h = axes(h_)[1:(end - 1)]
-    d = 6 * ((u[ax..., 3:(n + 1)] - u[ax..., 2:n]) ./ h_[ax_h..., 3:(n + 1)]) -
-        6 * ((u[ax..., 2:n] - u[ax..., 1:(n - 1)]) ./ h_[ax_h..., 2:n])
+    d = @. 6 * ((@view(u[ax..., 3:(n + 1)]) - @view(u[ax..., 2:n])) / @view(h_[ax_h..., 3:(n + 1)])) -
+        6 * ((@view(u[ax..., 2:n]) - @view(u[ax..., 1:(n - 1)])) / @view(h_[ax_h..., 2:n]))
     d = cat(typed_zero, d, typed_zero; dims = ndims(d))
     d_reshaped = reshape(d, prod(size(d)[1:(end - 1)]), :)
     z = (_spline_solve(tA, d_reshaped'))'
     z = reshape(z, size(u)...)
     p = CubicSplineParameterCache(u, h, z, cache_parameters)
     A = CubicSpline(
-        u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, nothing, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
     I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
-        u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, I, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
@@ -1293,13 +1295,9 @@ Base.@constprop :aggressive function CubicSpline(
     u, t = munge_data(u, t)
     check_no_duplicate_t(CubicSpline, t)
     check_min_length(CubicSpline, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t) - 1
-    h = vcat(0, map(k -> t[k + 1] - t[k], 1:(length(t) - 1)), 0)
-    dl = vcat(h[2:n], zero(eltype(h)))
-    d_tmp = 2 .* (h[1:(n + 1)] .+ h[2:(n + 2)])
-    du = vcat(zero(eltype(h)), h[3:(n + 1)])
-    tA = Tridiagonal(dl, d_tmp, du)
+    h, tA = _cubic_spline_tridiagonal(t)
     d_ = map(
         i -> i == 1 || i == n + 1 ? zeros(eltype(t), size(u[1])) :
             6(u[i + 1] - u[i]) / h[i + 1] - 6(u[i] - u[i - 1]) / h[i],
@@ -1311,12 +1309,12 @@ Base.@constprop :aggressive function CubicSpline(
 
     p = CubicSplineParameterCache(u, h, z, cache_parameters)
     A = CubicSpline(
-        u, t, nothing, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, nothing, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
     I = cumulative_integral(A, Val(cache_parameters))
     return CubicSpline(
-        u, t, I, p, h[1:(n + 1)], z, extrapolation_left,
+        u, t, I, p, h, z, extrapolation_left,
         extrapolation_right, cache_parameters, t_props
     )
 end
@@ -1422,7 +1420,7 @@ function BSplineInterpolation(
         extrapolation, extrapolation_left, extrapolation_right
     )
     u, t = munge_data(u, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t)
     n < d + 1 && throw(ArgumentError("BSplineInterpolation needs at least d + 1, i.e. $(d + 1) points."))
     d ≥ BSPLINE_STACK_MAXLEN &&
@@ -1474,7 +1472,7 @@ function BSplineInterpolation(
         extrapolation, extrapolation_left, extrapolation_right
     )
     u, t = munge_data(u, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t)
     n < d + 1 && throw(ArgumentError("BSplineInterpolation needs at least d + 1, i.e. $(d + 1) points."))
     d ≥ BSPLINE_STACK_MAXLEN &&
@@ -1522,7 +1520,7 @@ function BSplineInterpolation(
         extrapolation, extrapolation_left, extrapolation_right
     )
     u, t = munge_data(u, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t)
     n < d + 1 && throw(ArgumentError("BSplineInterpolation needs at least d + 1, i.e. $(d + 1) points."))
     d ≥ BSPLINE_STACK_MAXLEN &&
@@ -1662,7 +1660,7 @@ function BSplineApprox(
         extrapolation, extrapolation_left, extrapolation_right
     )
     u, t = munge_data(u, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t)
     h < d + 1 && throw(ArgumentError("BSplineApprox needs at least d + 1, i.e. $(d + 1) control points."))
     d ≥ BSPLINE_STACK_MAXLEN &&
@@ -1732,7 +1730,7 @@ function BSplineApprox(
         extrapolation, extrapolation_left, extrapolation_right
     )
     u, t = munge_data(u, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t)
     h < d + 1 && throw(ArgumentError("BSplineApprox needs at least d + 1, i.e. $(d + 1) control points."))
     d ≥ BSPLINE_STACK_MAXLEN &&
@@ -1773,13 +1771,7 @@ function BSplineApprox(
         q[:, k] = u[k] - sc[k, 1] * u[1] - sc[k, h] * u[end]
     end
     Q = Matrix{T}(undef, dim, h - 2)
-    for i in 2:(h - 1)
-        s = zeros(T, dim)
-        for k in 2:(n - 1)
-            s = s + sc[k, i] .* q[:, k]
-        end
-        Q[:, i - 1] = s
-    end
+    bspline_approx_rhs!(Q, q, sc, zero(T))
     sc = sc[2:(end - 1), 2:(h - 1)]
     M = transpose(sc) * sc
     P = (M \ Q')'
@@ -1804,7 +1796,7 @@ function BSplineApprox(
         extrapolation, extrapolation_left, extrapolation_right
     )
     u, t = munge_data(u, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     n = length(t)
     h < d + 1 && throw(ArgumentError("BSplineApprox needs at least d + 1, i.e. $(d + 1) control points."))
     d ≥ BSPLINE_STACK_MAXLEN &&
@@ -1849,13 +1841,7 @@ function BSplineApprox(
             sc[k, h] * u[ax_u..., end]
     end
     Q = Array{T, N}(undef, size(u)[1:(end - 1)]..., h - 2)
-    for i in 2:(h - 1)
-        s = zeros(eltype(sc), size(u)[1:(end - 1)]...)
-        for k in 2:(n - 1)
-            s = s + sc[k, i] * q[ax_u..., k]
-        end
-        Q[ax_u..., i - 1] = s
-    end
+    bspline_approx_rhs!(Q, q, sc, zero(eltype(sc)))
     sc = sc[2:(end - 1), 2:(h - 1)]
     M = transpose(sc) * sc
     Q = reshape(Q, prod(size(u)[1:(end - 1)]), :)
@@ -1868,6 +1854,20 @@ function BSplineApprox(
         extrapolation_left, extrapolation_right, t_props
     )
 end
+
+function bspline_approx_rhs!(Q, q, sc, z)
+    channels = CartesianIndices(axes(q)[1:(end - 1)])
+    @inbounds for i in 2:(size(sc, 2) - 1), j in channels
+        # Let the sum widen with the knot weights before storing it in Q.
+        s = z
+        for k in 2:(size(sc, 1) - 1)
+            s = s + sc[k, i] * q[j, k]
+        end
+        Q[j, i - 1] = s
+    end
+    return Q
+end
+
 """
     CubicHermiteSpline(du, u, t; extrapolation::ExtrapolationType.T = ExtrapolationType.None, extrapolation_left::ExtrapolationType.T = ExtrapolationType.None,
         extrapolation_right::ExtrapolationType.T = ExtrapolationType.None, cache_parameters = false)
@@ -1948,7 +1948,7 @@ Base.@constprop :aggressive function CubicHermiteSpline(
     u, t = munge_data(u, t)
     check_no_duplicate_t(CubicHermiteSpline, t)
     check_min_length(CubicHermiteSpline, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     p = CubicHermiteParameterCache(du, u, t, cache_parameters)
     A = CubicHermiteSpline(
         du, u, t, nothing, p, extrapolation_left,
@@ -2179,7 +2179,7 @@ Base.@constprop :aggressive function QuinticHermiteSpline(
     u, t = munge_data(u, t)
     check_no_duplicate_t(QuinticHermiteSpline, t)
     check_min_length(QuinticHermiteSpline, t)
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     p = QuinticHermiteParameterCache(ddu, du, u, t, cache_parameters)
     A = QuinticHermiteSpline(
         ddu, du, u, t, nothing, p, extrapolation_left,
@@ -2588,7 +2588,7 @@ function SmoothArcLengthInterpolation(
         extrapolation, extrapolation_left, extrapolation_right
     )
 
-    t_props = something(search_properties, FindFirstFunctions.SearchProperties(t))
+    t_props = @something search_properties FindFirstFunctions.SearchProperties(t)
     A = SmoothArcLengthInterpolation(
         u, t, d, shape_itp, Δt_circle_segment, Δt_line_segment,
         center, radius, dir_1, dir_2, short_side_left,

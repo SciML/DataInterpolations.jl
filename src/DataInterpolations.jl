@@ -362,6 +362,7 @@ export Curvefit
         A(0.5)
         derivative(A, 0.5)
         integral(A, 0.0, 1.0)
+        BSplineInterpolation(u, t, 2, :Average)
     end
 end
 
